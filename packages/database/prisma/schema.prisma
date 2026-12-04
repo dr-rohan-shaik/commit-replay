@@ -1,0 +1,609 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id               String               @id @default(cuid())
+  email            String               @unique
+  name             String?
+  image            String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  stripeCustomerId String?
+  sessions         Session[]
+  accounts         Account[]
+  memberships      OrganizationMember[]
+  ownedOrganizations Organization[]     @relation("OwnerOrganizations")
+  indexingJobs     IndexingJob[]
+  replays          Replay[]
+  subscriptions    Subscription[]
+  usageRecords     UsageRecord[]
+  auditLogs        AuditLog[]
+  notifications    Notification[]
+  aiConsents       AIConsent[]
+  integrations     Integration[]
+  comments         ReplayComment[]
+
+  @@index([email])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  expires   DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                String   @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Organization {
+  id            String               @id @default(cuid())
+  name          String
+  slug          String               @unique
+  ownerId       String
+  owner         User                 @relation("OwnerOrganizations", fields: [ownerId], references: [id])
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  workspaces    Workspace[]
+  members       OrganizationMember[]
+  repositories  Repository[]
+  installations GitHubInstallation[]
+  usageRecords  UsageRecord[]
+  auditLogs     AuditLog[]
+
+  @@index([slug])
+}
+
+model OrganizationMember {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  role           Role         @default(VIEWER)
+  joinedAt       DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+model Workspace {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  replays        Replay[]
+
+  @@index([organizationId])
+}
+
+model GitHubInstallation {
+  id             BigInt        @id
+  accountId      BigInt
+  organizationId String?
+  accessToken    String?       @unique
+  refreshToken   String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+
+  @@index([accountId])
+}
+
+model Repository {
+  id             String          @id @default(cuid())
+  githubId       BigInt          @unique
+  name           String
+  owner          String
+  private        Boolean         @default(false)
+  installationId BigInt?
+  clonePath      String?
+  defaultBranch  String?
+  headSha        String?
+  indexedAt      DateTime?
+  organizationId String
+  createdAt      DateTime        @default(now())
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  branches       Branch[]
+  tags           Tag[]
+  commits        Commit[]
+  chapters       ChangeChapter[]
+  replays        Replay[]
+  releases       Release[]
+  pullRequests   PullRequest[]
+  indexingJobs   IndexingJob[]
+  changedFiles   ChangedFile[]
+  aiAnalyses     AIAnalysis[]
+  aiConsents     AIConsent[]
+
+  @@index([githubId])
+  @@index([organizationId])
+  @@unique([owner, name])
+}
+
+model Branch {
+  id           String     @id @default(cuid())
+  repositoryId String
+  name         String
+  headSha      String?
+  isDefault    Boolean    @default(false)
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  commits      Commit[]   @relation("BranchCommits")
+
+  @@unique([repositoryId, name])
+  @@index([repositoryId])
+}
+
+model Tag {
+  id           String     @id @default(cuid())
+  repositoryId String
+  name         String
+  commitSha    String?
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@unique([repositoryId, name])
+  @@index([repositoryId])
+}
+
+model Release {
+  id           String     @id @default(cuid())
+  repositoryId String
+  name         String
+  tagName      String
+  draft        Boolean    @default(false)
+  prerelease   Boolean    @default(false)
+  releaseDate  DateTime?
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@unique([repositoryId, tagName])
+  @@index([repositoryId])
+}
+
+model IndexingJob {
+  id           String         @id @default(cuid())
+  userId       String
+  repositoryId String?
+  status       IndexingStatus @default(PENDING)
+  progress     Float          @default(0)
+  totalCommits Int?
+  checkpoint   Int            @default(0)
+  lastSha      String?
+  error        String?
+  createdAt    DateTime       @default(now())
+  startedAt    DateTime?
+  completedAt  DateTime?
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repository   Repository?    @relation(fields: [repositoryId], references: [id])
+
+  @@index([userId])
+  @@index([repositoryId])
+  @@index([status])
+}
+
+enum IndexingStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model Commit {
+  id             String             @id @default(cuid())
+  sha            String             @unique
+  repositoryId   String
+  authorName     String
+  authorEmail    String
+  authorDate     DateTime
+  committerName  String
+  committerEmail String
+  committerDate  DateTime
+  message        String
+  filesChanged   Int                @default(0)
+  insertions     Int                @default(0)
+  deletions      Int                @default(0)
+  isMerge        Boolean            @default(false)
+  pullRequestId  String?
+  chapterId      String?
+  repository     Repository         @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  parents        Commit[]           @relation("CommitParents")
+  children       Commit[]           @relation("CommitParents")
+  branches       Branch[]           @relation("BranchCommits")
+  pullRequest    PullRequest?       @relation(fields: [pullRequestId], references: [id])
+  changedFiles   ChangedFile[]
+  chapter        ChangeChapter?     @relation(fields: [chapterId], references: [id])
+  annotations    ChapterAnnotation[]
+
+  @@index([repositoryId])
+  @@index([repositoryId, sha])
+  @@index([authorEmail])
+  @@index([authorDate])
+  @@index([chapterId])
+}
+
+model ChangedFile {
+  id           String     @id @default(cuid())
+  commitId     String
+  repositoryId String
+  path         String
+  oldPath      String?
+  additions    Int        @default(0)
+  deletions    Int        @default(0)
+  status       FileStatus
+  fileType     FileType   @default(OTHER)
+  commit       Commit     @relation(fields: [commitId], references: [id], onDelete: Cascade)
+  repository   Repository @relation(fields: [repositoryId], references: [id])
+
+  @@index([commitId])
+  @@index([repositoryId])
+  @@index([path])
+}
+
+enum FileStatus {
+  ADDED
+  COPIED
+  MODIFIED
+  RENAMED
+  DELETED
+}
+
+enum FileType {
+  CODE
+  DOCUMENTATION
+  CONFIG
+  TEST
+  BINARY
+  OTHER
+}
+
+model PullRequest {
+  id           String     @id @default(cuid())
+  githubId     BigInt     @unique
+  repositoryId String
+  number       Int
+  title        String
+  body         String?
+  authorName   String
+  state        PrState
+  createdAt    DateTime
+  mergedAt     DateTime?
+  mergedBy     String?
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  commits      Commit[]
+
+  @@unique([repositoryId, number])
+  @@index([repositoryId])
+}
+
+enum PrState {
+  OPEN
+  CLOSED
+  MERGED
+}
+
+model ChangeChapter {
+  id           String              @id @default(cuid())
+  repositoryId String
+  replayId     String?
+  title        String
+  description  String?
+  order        Int
+  commitCount  Int                 @default(0)
+  startSha     String?
+  endSha       String?
+  narration    ChapterNarration?
+  annotations  ChapterAnnotation[]
+  repository   Repository          @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  replay       Replay?             @relation(fields: [replayId], references: [id])
+  commits      Commit[]
+
+  @@index([repositoryId])
+  @@index([replayId])
+  @@index([repositoryId, order])
+}
+
+model ChapterNarration {
+  id          String        @id @default(cuid())
+  chapterId   String        @unique
+  content     String?
+  generatedBy String?
+  createdAt   DateTime      @default(now())
+  chapter     ChangeChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+}
+
+model ChapterAnnotation {
+  id        String        @id @default(cuid())
+  chapterId String
+  commitId  String
+  content   String
+  createdAt DateTime      @default(now())
+  chapter   ChangeChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  commit    Commit        @relation(fields: [commitId], references: [id], onDelete: Cascade)
+
+  @@index([chapterId])
+  @@index([commitId])
+}
+
+model Replay {
+  id           String              @id @default(cuid())
+  name         String
+  slug         String              @unique
+  repositoryId String
+  workspaceId  String?
+  visibility   ReplayVisibility    @default(PUBLIC)
+  passwordHash String?
+  status       ReplayStatus        @default(DRAFT)
+  version      Int                 @default(1)
+  createdAt    DateTime            @default(now())
+  publishedAt  DateTime?
+  repository   Repository          @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  workspace    Workspace?          @relation(fields: [workspaceId], references: [id])
+  chapters     ChangeChapter[]
+  versions     ReplayVersion[]
+  publications ReplayPublication[]
+  comments     ReplayComment[]
+  owner        User                @relation(fields: [ownerUserId], references: [id])
+  ownerUserId  String
+
+  @@index([slug])
+  @@index([repositoryId])
+  @@index([workspaceId])
+  @@index([ownerUserId])
+}
+
+enum ReplayVisibility {
+  PUBLIC
+  UNLISTED
+  PRIVATE
+}
+
+enum ReplayStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model ReplayVersion {
+  id            String   @id @default(cuid())
+  replayId      String
+  version       Int
+  name          String
+  chapterIds    String[] @default([])
+  narrationEdits Json?
+  createdAt     DateTime @default(now())
+  replay        Replay   @relation(fields: [replayId], references: [id], onDelete: Cascade)
+
+  @@unique([replayId, version])
+  @@index([replayId])
+}
+
+model ReplayPublication {
+  id            String   @id @default(cuid())
+  replayId      String
+  url           String   @unique
+  publishedAt   DateTime @default(now())
+  referrerCount Int      @default(0)
+  replay        Replay   @relation(fields: [replayId], references: [id], onDelete: Cascade)
+
+  @@index([replayId])
+}
+
+model ReplayComment {
+  id        String   @id @default(cuid())
+  replayId  String
+  userId    String
+  chapterId String?
+  content   String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replay    Replay   @relation(fields: [replayId], references: [id], onDelete: Cascade)
+
+  @@index([replayId])
+  @@index([userId])
+}
+
+model AIAnalysis {
+  id           String       @id @default(cuid())
+  repositoryId String
+  analysisType AnalysisType
+  provider     String
+  model        String
+  promptHash   String
+  output       Json?
+  error        String?
+  tokenUsage   Int?
+  createdAt    DateTime     @default(now())
+  repository   Repository   @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+
+  @@index([repositoryId])
+  @@index([analysisType])
+}
+
+enum AnalysisType {
+  COMMIT_SUMMARY
+  CHAPTER_NARRATION
+  ARCHITECTURE_DIAGRAM
+}
+
+model AIConsent {
+  id           String     @id @default(cuid())
+  repositoryId String
+  userId       String
+  consent      Boolean    @default(false)
+  provider     String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([repositoryId, userId])
+  @@index([userId])
+}
+
+model Integration {
+  id        String          @id @default(cuid())
+  userId    String
+  type      IntegrationType
+  config    Json
+  enabled   Boolean         @default(true)
+  updatedAt DateTime        @updatedAt
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+enum IntegrationType {
+  SLACK
+  LINEAR
+  JIRA
+  DISCORD
+  WEBHOOK
+}
+
+model WebhookDelivery {
+  id          String   @id @default(cuid())
+  deliveryId  String   @unique
+  event       String
+  deliveredAt DateTime @default(now())
+  processed   Boolean  @default(false)
+  error       String?
+  payload     Json?
+
+  @@index([deliveryId])
+  @@index([processed])
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  userId               String
+  stripeSubscriptionId String             @unique
+  plan                 Plan
+  status               SubscriptionStatus
+  currentPeriodStart   DateTime
+  currentPeriodEnd     DateTime
+  createdAt            DateTime           @default(now())
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+enum Plan {
+  FREE
+  PRO
+  TEAM
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  PAST_DUE
+  UNPAID
+  TRIAL
+}
+
+model UsageRecord {
+  id             String        @id @default(cuid())
+  userId         String?
+  organizationId String?
+  type           UsageType
+  quantity       Int           @default(1)
+  createdAt      DateTime      @default(now())
+  user           User?         @relation(fields: [userId], references: [id])
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+
+  @@index([createdAt])
+}
+
+enum UsageType {
+  REPO_INDEXED
+  REPLAY_PUBLISHED
+  AI_TOKENS_USED
+}
+
+model AuditLog {
+  id             String        @id @default(cuid())
+  userId         String?
+  organizationId String?
+  action         String
+  resourceType   String?
+  resourceId     String?
+  metadata       Json?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime      @default(now())
+  user           User?         @relation(fields: [userId], references: [id])
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+
+  @@index([createdAt])
+  @@index([userId])
+  @@index([organizationId])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String?
+  read      Boolean          @default(false)
+  readAt    DateTime?
+  actionUrl String?
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([read])
+}
+
+enum NotificationType {
+  INDEXING_COMPLETE
+  REPLAY_PUBLISHED
+  COMMENT_MENTION
+}
+
+/// Admin settings and feature flags
+model FeatureFlag {
+  id                String   @id @default(cuid())
+  key               String   @unique
+  value             String
+  description       String?
+  enabled           Boolean  @default(true)
+  rolloutPercentage Int      @default(100)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}

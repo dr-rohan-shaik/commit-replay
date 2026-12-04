@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/supermacro/pnpm workspace/main/schema.json",
+  "packageManagers": {
+    "npm": "pnpm"
+  },
+  "packages": [
+    "apps/*",
+    "packages/*"
+  ]
+}

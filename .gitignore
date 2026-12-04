@@ -1,0 +1,50 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Builds
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Local services (postgres data, redis dumps, logs)
+.services/pg-data/
+.services/*.log
+.services/redis/
+.services/*.zip
+*.rdb
+*.aof
+
+# Generated fixture repo (recreate with: node scripts/make-fixture.mjs)
+fixtures/sandbox/
+
+# Prisma generated client
+packages/database/src/generated/
+
+# Test artifacts
+coverage/
+playwright-report/
+test-results/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Turborepo
+.turbo/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*

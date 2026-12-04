@@ -1,0 +1,27 @@
+{
+  "name": "commit-replay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interactive GitHub repository history replay platform",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev:services": "node scripts/dev-services.mjs",
+    "fixtures": "node scripts/make-fixture.mjs",
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test"
+  },
+  "dependencies": {
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "embedded-postgres": "19.0.0-beta.20",
+    "turbo": "^2.3.0"
+  }
+}
