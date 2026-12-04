@@ -266,7 +266,7 @@ model ChangedFile {
   status       FileStatus
   fileType     FileType   @default(OTHER)
   commit       Commit     @relation(fields: [commitId], references: [id], onDelete: Cascade)
-  repository   Repository @relation(fields: [repositoryId], references: [id])
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
 
   @@index([commitId])
   @@index([repositoryId])

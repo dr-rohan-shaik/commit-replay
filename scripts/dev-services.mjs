@@ -126,6 +126,9 @@ async function startPostgres() {
     password: PG_PASSWORD,
     port: PG_PORT,
     persistent: true,
+    // Force UTF-8 + C locale: the machine's default WIN1252 encoding cannot
+    // store arbitrary Unicode (emoji, arrows, non-Latin commit messages).
+    initdbFlags: ["--encoding=UTF8", "--no-locale"],
     onLog: (msg) => process.stdout.write(`[postgres] ${msg}`),
     onError: (msg) => process.stderr.write(`[postgres] ${msg}\n`),
   });

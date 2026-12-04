@@ -22,3 +22,63 @@ export const Schemas = {
 export type Result<T, E = Error> =
   | { ok: true; value: T }
   | { ok: false; error: E };
+
+// ---------------------------------------------------------------------------
+// Indexing job contract (web ⇄ worker, via Redis queue)
+// ---------------------------------------------------------------------------
+
+/** Where the worker should obtain the git history from. */
+export type IndexSource =
+  | { kind: 'github'; /** https clone URL */ cloneUrl: string; /** branch to build the replay from */ ref?: string }
+  /** Local path — used for fixtures and development. */
+  | { kind: 'local'; path: string };
+
+export interface IndexJobPayload {
+  /** IndexingJob.id in Postgres. */
+  jobId: string;
+  /** Repository.id the results belong to. */
+  repositoryId: string;
+  source: IndexSource;
+}
+
+export interface IndexProgressEvent {
+  type: 'index.progress';
+  jobId: string;
+  repositoryId: string;
+  /** 0–100 */
+  progress: number;
+  stage: 'prepare' | 'history' | 'commits' | 'graph' | 'chapters' | 'finalize';
+  /** Commits persisted so far (stage "commits"). */
+  checkpoint?: number;
+}
+
+export interface IndexCompleteEvent {
+  type: 'index.complete';
+  jobId: string;
+  repositoryId: string;
+  commits: number;
+  chapters: number;
+  branches: number;
+  tags: number;
+  /** Wall-clock duration in ms. */
+  durationMs: number;
+}
+
+export interface IndexFailedEvent {
+  type: 'index.failed';
+  jobId: string;
+  repositoryId: string;
+  error: string;
+}
+
+export type IndexEvent = IndexProgressEvent | IndexCompleteEvent | IndexFailedEvent;
+
+/** Redis keys shared between producers and consumers. */
+export const QueueKeys = {
+  /** List of pending IndexJobPayload JSON. */
+  indexJobs: 'cr:queue:index',
+  /** In-flight jobs (reliable queue via RPOPLPUSH). */
+  indexProcessing: 'cr:queue:index:processing',
+  /** Pub/sub channel for IndexEvent JSON. */
+  events: 'cr:events',
+} as const;
