@@ -4,7 +4,7 @@ const nextConfig = {
   transpilePackages: ["@commit-replay/shared", "@commit-replay/config"],
   // The database package (Prisma driver adapter + generated client) and Redis
   // are server-only: require them at runtime instead of bundling.
-  // serverExternalPackages removed for standalone build
+  serverExternalPackages: ["@commit-replay/database", "ioredis"],
   images: {
     // GitHub OAuth avatars are served from these hosts.
     remotePatterns: [
