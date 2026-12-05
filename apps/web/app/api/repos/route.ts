@@ -12,6 +12,8 @@ import { prisma } from '@commit-replay/database';
 import { QueueKeys, type IndexJobPayload } from '@commit-replay/shared';
 import { audit, getDemoWorkspace, parseGithubRef, resolveLocalGitPath, syntheticGithubId } from '@/lib/workspace';
 import { redis } from '@/lib/redis';
+import { canIndexMoreRepos, recordUsage } from '@/lib/billing';
+import { UsageType } from '@commit-replay/database';
 
 export const dynamic = 'force-dynamic';
 
@@ -92,6 +94,12 @@ export async function POST(request: Request) {
       }
     }
   }
+  // Billing check: ensure user has quota
+  const canIndex = await canIndexMoreRepos(userId);
+  if (!canIndex) {
+    return NextResponse.json({ error: 'Upgrade plan to index more repositories' }, { status: 403 });
+  }
+
   const existing = await prisma.repository.findUnique({
     where: { owner_name: { owner, name } },
     select: { id: true },
@@ -133,6 +141,9 @@ export async function POST(request: Request) {
     source: cloneUrl ? { kind: 'github', cloneUrl, ref } : { kind: 'local', path: local! },
   };
   await redis().lpush(QueueKeys.indexJobs, JSON.stringify(payload));
+
+  // Record usage
+  await recordUsage(userId, UsageType.REPO_INDEXED);
 
   await audit({
     userId,
