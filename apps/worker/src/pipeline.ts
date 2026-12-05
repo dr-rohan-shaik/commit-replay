@@ -20,6 +20,7 @@ import { Git } from '@commit-replay/git';
 import { chapterize, narrate } from '@commit-replay/analysis';
 import type { IndexJobPayload, IndexSource } from '@commit-replay/shared';
 import { branchCommits, indexBySha } from './reachability.ts';
+import { generateNarration } from './ai.ts';
 import type { QueueHandle } from './queue.ts';
 
 export interface PipelineResult {
@@ -172,6 +173,7 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
     const planned = chapterize(commits, { releaseShas });
 
     for (const chapter of planned) {
+      const { content, generatedBy } = await generateNarration(chapter, commits, repo.name);
       const created = await prisma.changeChapter.create({
         data: {
           repositoryId,
@@ -181,7 +183,12 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
           commitCount: chapter.commitCount,
           startSha: chapter.startSha,
           endSha: chapter.endSha,
-          narration: { create: { content: narrate(chapter, commits, { repositoryName: repo.name }) } },
+          narration: {
+            create: {
+              content,
+              generatedBy,
+            },
+          },
         },
       });
       await prisma.commit.updateMany({

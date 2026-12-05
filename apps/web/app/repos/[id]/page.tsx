@@ -150,9 +150,16 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
                 <p className="mt-2 text-sm text-zinc-400">{chapter.description}</p>
               )}
               {chapter.narration?.content && (
-                <p className="mt-4 whitespace-pre-wrap border-l-2 border-sky-800/60 pl-4 text-sm leading-6 text-zinc-300">
-                  {chapter.narration.content}
-                </p>
+                <div className="mt-4 border-l-2 border-sky-800/60 pl-4">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-400/80">
+                      {chapter.narration.generatedBy === 'AI' ? '✨ AI Story' : 'Story Narrative'}
+                    </span>
+                  </div>
+                  <p className="whitespace-pre-wrap text-sm leading-6 text-zinc-300">
+                    {chapter.narration.content}
+                  </p>
+                </div>
               )}
 
               <ul className="mt-5 divide-y divide-zinc-800/70 border-t border-zinc-800/70">

@@ -13,6 +13,7 @@ export const EnvSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().optional(),
   SESSION_SECRET: z.string().optional(),
   NEXT_PUBLIC_APP_URL: z.string().url().optional(),
+  OPENAI_API_KEY: z.string().optional(),
 });
 
 /**
