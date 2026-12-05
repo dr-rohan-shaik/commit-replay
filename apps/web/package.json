@@ -10,14 +10,18 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@commit-replay/shared": "workspace:*",
     "@commit-replay/config": "workspace:*",
+    "@commit-replay/database": "workspace:*",
+    "@commit-replay/shared": "workspace:*",
     "@prisma/client": "7.10.1",
+    "ioredis": "^5.4.1",
     "next": "15.5.6",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
     "@tailwindcss/postcss": "^4.1.14",
     "@types/node": "^22.10.0",
     "@types/react": "^19.2.0",

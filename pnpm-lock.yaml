@@ -27,12 +27,18 @@ importers:
       '@commit-replay/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@commit-replay/database':
+        specifier: workspace:*
+        version: link:../../packages/database
       '@commit-replay/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@prisma/client':
         specifier: 7.10.1
         version: 7.10.1(prisma@7.10.1(@types/node@22.20.7)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(better-sqlite3@13.2.0)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(typescript@5.9.3)
+      ioredis:
+        specifier: ^5.4.1
+        version: 5.11.1
       next:
         specifier: 15.5.6
         version: 15.5.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -42,7 +48,13 @@ importers:
       react-dom:
         specifier: ^19.2.0
         version: 19.3.1(react@19.3.1)
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
     devDependencies:
+      '@eslint/eslintrc':
+        specifier: ^3.3.7
+        version: 3.3.7
       '@tailwindcss/postcss':
         specifier: ^4.1.14
         version: 4.3.5

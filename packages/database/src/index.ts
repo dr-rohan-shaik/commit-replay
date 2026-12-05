@@ -34,6 +34,8 @@ function getClient(): PrismaClient {
   return instance;
 }
 
+export { Prisma } from './generated/prisma/index.js';
+
 function lazyPrisma(): PrismaClient {
   return new Proxy({} as PrismaClient, {
     get(_target, prop) {
