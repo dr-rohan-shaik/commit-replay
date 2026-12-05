@@ -1,3 +1,3 @@
 {
-  "buildCommand": "cd ../.. && pnpm build"
+  "buildCommand": "cd ../.. && pnpm turbo run build --filter=@commit-replay/web..."
 }
