@@ -1,4 +1,4 @@
 {
   "buildCommand": "cd ../.. && pnpm turbo run build --filter=@commit-replay/web...",
-  "installCommand": "pnpm install --no-frozen-lockfile"
+  "installCommand": "cd ../.. && pnpm install --no-frozen-lockfile"
 }

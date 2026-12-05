@@ -11,13 +11,39 @@ import { prisma, Prisma } from '@commit-replay/database';
 const DEMO_USER_EMAIL = 'demo@commitreplay.local';
 const DEMO_ORG_SLUG = 'demo';
 
+// In-memory fallback IDs for when database is unavailable
+const FALLBACK_USER_ID = 'demo_user_fallback';
+const FALLBACK_ORG_ID = 'demo_org_fallback';
+
+/** Demo workspace shape returned by getDemoWorkspace */
 export interface DemoWorkspace {
   userId: string;
   organizationId: string;
 }
 
+/** Check if database is configured and available */
+async function isDatabaseAvailable(): Promise<boolean> {
+  try {
+    // Quick ping: try to count users (cheap operation)
+    await prisma.user.findFirst({ select: { id: true } });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Idempotently ensure the demo user + organization exist. */
 export async function getDemoWorkspace(): Promise<DemoWorkspace> {
+  // Check if DATABASE_URL is configured
+  if (!process.env.DATABASE_URL) {
+    return { userId: FALLBACK_USER_ID, organizationId: FALLBACK_ORG_ID };
+  }
+
+  const dbAvailable = await isDatabaseAvailable();
+  if (!dbAvailable) {
+    return { userId: FALLBACK_USER_ID, organizationId: FALLBACK_ORG_ID };
+  }
+
   try {
     const user = await prisma.user.upsert({
       where: { email: DEMO_USER_EMAIL },
@@ -40,8 +66,8 @@ export async function getDemoWorkspace(): Promise<DemoWorkspace> {
     });
     return { userId: user.id, organizationId: org.id };
   } catch (err) {
-    console.error('[demo workspace] DB init failed, returning error:', err instanceof Error ? err.message : err);
-    return { userId: 'demo-user-fallback', organizationId: 'demo-org-fallback' };
+    console.error('[demo workspace] DB init failed, returning fallback:', err instanceof Error ? err.message : err);
+    return { userId: FALLBACK_USER_ID, organizationId: FALLBACK_ORG_ID };
   }
 }
 
