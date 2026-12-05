@@ -1,0 +1,6 @@
+{
+  "buildCommand": "pnpm install --no-frozen-lockfile && pnpm build",
+  "outputDirectory": ".next",
+  "framework": "nextjs",
+  "clean": true
+}
