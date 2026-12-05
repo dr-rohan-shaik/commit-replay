@@ -139,6 +139,25 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
     });
   };
 
+  const shareChapter = async (chapterId: string, chapterTitle: string) => {
+    try {
+      const res = await fetch(`/api/repos/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chapterId }),
+      });
+      const data = await res.json();
+      if (data.shareUrl) {
+        await navigator.clipboard.writeText(data.shareUrl);
+        alert(`Share link copied to clipboard:\n${data.shareUrl}`);
+      } else {
+        alert('Failed to create share link: ' + (data.error || 'Unknown error'));
+      }
+    } catch {
+      alert('Failed to create share link');
+    }
+  };
+
   const copySha = async (sha: string) => {
     try {
       await navigator.clipboard.writeText(sha);
@@ -369,6 +388,14 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
                     aria-label="Export chapter as Markdown"
                   >
                     ⬇
+                  </button>
+                  <button
+                    onClick={e => { e.stopPropagation(); shareChapter(chapter.id, chapter.title); }}
+                    className="p-1 rounded text-zinc-500 hover:text-sky-400 hover:bg-zinc-800 transition"
+                    title="Share this chapter"
+                    aria-label="Share this chapter"
+                  >
+                    ⤴
                   </button>
                   <span className="text-xs text-zinc-500 ml-2">
                     {chapter.commitCount} commits

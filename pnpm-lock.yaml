@@ -30,6 +30,9 @@ importers:
       '@commit-replay/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@commit-replay/git':
+        specifier: workspace:*
+        version: link:../../packages/git
       '@commit-replay/shared':
         specifier: workspace:*
         version: link:../../packages/shared

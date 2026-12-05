@@ -4,6 +4,7 @@ import { prisma } from '@commit-replay/database';
 import { IndexProgress, type ProgressSnapshot } from './progress';
 import { RetryButton } from './retry-button';
 import { TimelineView } from './timeline-view';
+import { CommitCompare } from './commit-compare';
 import type { Chapter } from './types';
 
 export const dynamic = 'force-dynamic';
@@ -139,9 +140,12 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
             No chapters were generated — the repository may have no commits on the indexed branch.
           </p>
         ) : (
-          <div className="mt-8 w-full">
-            <TimelineView commits={allCommits} chapters={chapters} />
-          </div>
+          <>
+            <CommitCompare repoId={id} />
+            <div className="mt-8 w-full">
+              <TimelineView commits={allCommits} chapters={chapters} />
+            </div>
+          </>
         )}
       </Shell>
     );

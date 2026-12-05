@@ -12,6 +12,7 @@
   "dependencies": {
     "@commit-replay/config": "workspace:*",
     "@commit-replay/database": "workspace:*",
+    "@commit-replay/git": "workspace:*",
     "@commit-replay/shared": "workspace:*",
     "@prisma/client": "7.10.1",
     "ioredis": "^5.4.1",
