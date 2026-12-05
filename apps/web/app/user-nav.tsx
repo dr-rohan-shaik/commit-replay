@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 
@@ -39,9 +40,11 @@ export function UserNav({ user, githubEnabled }: { user: UserSession | null; git
     <div className="flex items-center gap-3">
       <div className="flex items-center gap-2">
         {user.image ? (
-          <img
+          <Image
             src={user.image}
             alt={user.name ?? user.email}
+            width={40}
+            height={40}
             className="h-6 w-6 rounded-full border border-zinc-700"
           />
         ) : (
