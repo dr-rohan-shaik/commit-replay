@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@commit-replay/analysis": "workspace:*",
     "@commit-replay/config": "workspace:*",
     "@commit-replay/database": "workspace:*",
     "@commit-replay/git": "workspace:*",

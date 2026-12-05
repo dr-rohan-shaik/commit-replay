@@ -7,8 +7,8 @@
 // of this function (same interface), keeping the pipeline offline-capable.
 
 import type { GitCommit } from '@commit-replay/git';
-import { parseConventionalSubject } from './topics.ts';
-import type { PlannedChapter } from './chapterize.ts';
+import { parseConventionalSubject } from './topics';
+import type { PlannedChapter } from './chapterize';
 
 export interface NarrationOptions {
   /** Repository name shown in the opening sentence. */

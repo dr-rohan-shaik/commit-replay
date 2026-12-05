@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo, useCallback } from 'react';
 import { cn } from '@/lib/utils';
 import type { Commit, Chapter } from './types';
 import { CommitDiff } from './commit-diff';
+import { CommitFilter } from './commit-filter';
+import { NarrationRegenerator } from './narration-regenerator';
+import { ExportDialog } from './export-dialog';
 
 const STATUS_ICONS: Record<string, string> = {
   ADDED: '➕',
@@ -17,9 +20,11 @@ interface TimelineViewProps {
   commits: Commit[];
   chapters: Chapter[];
   repoId?: string;
+  repoName?: string;
+  repoOwner?: string;
 }
 
-export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
+export function TimelineView({ commits, chapters, repoId, repoName, repoOwner }: TimelineViewProps) {
   const [expandedCommits, setExpandedCommits] = useState<Set<string>>(new Set());
   const [activeChapter, setActiveChapter] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -29,6 +34,8 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
   const [bookmarkedChapters, setBookmarkedChapters] = useState<Set<string>>(new Set());
   const [editingNarration, setEditingNarration] = useState<{ chapterId: string; content: string } | null>(null);
   const [savingNarration, setSavingNarration] = useState(false);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [filteredCommits, setFilteredCommits] = useState<Commit[]>(commits);
 
   // Load bookmarks from localStorage on mount
   useEffect(() => {
@@ -48,6 +55,20 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
       // ignore write errors (private mode, etc.)
     }
   }, [bookmarkedChapters]);
+
+  // Handle filtered commits from CommitFilter
+  const handleFilterChange = useCallback((filtered: Commit[]) => {
+    setFilteredCommits(filtered);
+  }, []);
+
+  // Filter chapters based on filtered commits
+  const filteredChapters = useMemo(() => {
+    return chapters.map(chapter => ({
+      ...chapter,
+      commits: chapter.commits.filter(c => filteredCommits.some(fc => fc.sha === c.sha)),
+      commitCount: chapter.commits.filter(c => filteredCommits.some(fc => fc.sha === c.sha)).length,
+    })).filter(c => c.commitCount > 0);
+  }, [chapters, filteredCommits]);
 
   const toggleBookmark = (chapterId: string) => {
     setBookmarkedChapters(prev => {
@@ -189,6 +210,14 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
     setEditingNarration(null);
   };
 
+  const handleNarrationRegenerated = (newContent: string, generatedBy: string) => {
+    // Find the chapter and update its narration
+    const chapter = chapters.find(c => c.narration && editingNarration?.chapterId === c.id);
+    if (chapter && repoId) {
+      saveNarration(chapter.id, newContent);
+    }
+  };
+
   const copySha = async (sha: string) => {
     try {
       await navigator.clipboard.writeText(sha);
@@ -201,27 +230,27 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
 
   // Replay animation: step through chapters one at a time.
   useEffect(() => {
-    if (!isPlaying || chapters.length === 0) return;
+    if (!isPlaying || filteredChapters.length === 0) return;
     if (currentChapterIndex === null) {
       setCurrentChapterIndex(0);
       return;
     }
     const timer = setTimeout(() => {
-      if (currentChapterIndex >= chapters.length - 1) {
+      if (currentChapterIndex >= filteredChapters.length - 1) {
         setIsPlaying(false);
         return;
       }
       setCurrentChapterIndex(currentChapterIndex + 1);
     }, 2500);
     return () => clearTimeout(timer);
-  }, [isPlaying, currentChapterIndex, chapters.length]);
+  }, [isPlaying, currentChapterIndex, filteredChapters.length]);
 
   // Keep the active chapter in sync with the replay cursor.
   useEffect(() => {
-    if (currentChapterIndex !== null && chapters[currentChapterIndex]) {
-      setActiveChapter(chapters[currentChapterIndex].order);
+    if (currentChapterIndex !== null && filteredChapters[currentChapterIndex]) {
+      setActiveChapter(filteredChapters[currentChapterIndex].order);
     }
-  }, [currentChapterIndex, chapters]);
+  }, [currentChapterIndex, filteredChapters]);
 
   // Keyboard shortcut: left/right arrows move between chapters.
   useEffect(() => {
@@ -231,17 +260,17 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
       setActiveChapter(prev => {
-        if (prev === null) return chapters[0]?.order ?? null;
-        const idx = chapters.findIndex(c => c.order === prev);
+        if (prev === null) return filteredChapters[0]?.order ?? null;
+        const idx = filteredChapters.findIndex(c => c.order === prev);
         const nextIdx = e.key === 'ArrowRight'
-          ? Math.min(idx + 1, chapters.length - 1)
+          ? Math.min(idx + 1, filteredChapters.length - 1)
           : Math.max(idx - 1, 0);
-        return chapters[nextIdx]?.order ?? prev;
+        return filteredChapters[nextIdx]?.order ?? prev;
       });
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [filteredChapters]);
 
   // Filter commits within a chapter by the search query.
   const matchesSearch = (commit: Commit, query: string) => {
@@ -276,65 +305,83 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
 
   return (
     <div className="space-y-6">
-      {/* Search and Playback Controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1">
-          <input
-            type="text"
-            placeholder="Search commits by message, author, or SHA..."
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            className="w-full h-10 rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 text-sm text-zinc-200 outline-none transition placeholder:text-zinc-500 focus:border-sky-500/50 focus:bg-zinc-900/60"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
-              title="Clear search"
-            >
-              ✕
-            </button>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              setIsPlaying(!isPlaying);
-              if (!isPlaying && currentChapterIndex === null) {
-                setCurrentChapterIndex(0);
-              }
-            }}
-            className={cn(
-              'flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium transition',
-              isPlaying
-                ? 'bg-amber-500/10 text-amber-500 border border-amber-500/50 hover:bg-amber-500/20'
-                : 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/50 hover:bg-emerald-500/20'
+      {/* Search, Filter and Playback Controls */}
+      <div className="space-y-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="relative flex-1">
+            <input
+              type="text"
+              placeholder="Search commits by message, author, or SHA..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              className="w-full h-10 rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 text-sm text-zinc-200 outline-none transition placeholder:text-zinc-500 focus:border-sky-500/50 focus:bg-zinc-900/60"
+            />
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                title="Clear search"
+              >
+                ✕
+              </button>
             )}
-          >
-            {isPlaying ? (
-              <>
-                <span className="text-[10px]">■</span> Pause Replay
-              </>
-            ) : (
-              <>
-                <span className="text-[10px]">▶</span> {currentChapterIndex === null ? 'Play Story' : 'Resume Replay'}
-              </>
-            )}
-          </button>
-          {currentChapterIndex !== null && (
+          </div>
+          <div className="flex items-center gap-2">
             <button
               onClick={() => {
-                setIsPlaying(false);
-                setCurrentChapterIndex(null);
-                setActiveChapter(null);
+                setIsPlaying(!isPlaying);
+                if (!isPlaying && currentChapterIndex === null) {
+                  setCurrentChapterIndex(0);
+                }
               }}
-              className="flex h-10 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
-              title="Stop and reset"
+              className={cn(
+                'flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium transition',
+                isPlaying
+                  ? 'bg-amber-500/10 text-amber-500 border border-amber-500/50 hover:bg-amber-500/20'
+                  : 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/50 hover:bg-emerald-500/20'
+              )}
             >
-              ⟲
+              {isPlaying ? (
+                <>
+                  <span className="text-[10px]">■</span> Pause Replay
+                </>
+              ) : (
+                <>
+                  <span className="text-[10px]">▶</span> {currentChapterIndex === null ? 'Play Story' : 'Resume Replay'}
+                </>
+              )}
             </button>
-          )}
+            {currentChapterIndex !== null && (
+              <button
+                onClick={() => {
+                  setIsPlaying(false);
+                  setCurrentChapterIndex(null);
+                  setActiveChapter(null);
+                }}
+                className="flex h-10 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+                title="Stop and reset"
+              >
+                ⟲
+              </button>
+            )}
+            {repoId && (
+              <button
+                onClick={() => setExportDialogOpen(true)}
+                className="flex h-10 items-center justify-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 text-sm text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200 hover:border-zinc-700"
+                title="Export replay"
+              >
+                <span>📤</span>
+                <span>Export</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Advanced Commit Filter */}
+        <CommitFilter
+          commits={commits}
+          onFilterChange={handleFilterChange}
+        />
       </div>
 
       {/* Timeline visualization */}
@@ -344,7 +391,7 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
         {/* Timeline track */}
         <div className="relative h-12">
           {/* Chapter markers */}
-          {chapters.map(chapter => {
+          {filteredChapters.map(chapter => {
             // Find first commit in chapter
             const chapterCommit = chapter.commits?.[0];
             if (!chapterCommit) return null;
@@ -381,7 +428,7 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
 
       {/* Chapter list */}
       <div className="space-y-4">
-        {chapters.map(chapter => (
+        {filteredChapters.map(chapter => (
           <div key={chapter.id} className="border border-zinc-800/60 rounded-lg bg-zinc-900/40 overflow-hidden">
             {/* Chapter header */}
             <div 
@@ -429,6 +476,16 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
                   >
                     ⤴
                   </button>
+                  {repoId && chapter.narration && (
+                    <NarrationRegenerator
+                      chapterId={chapter.id}
+                      repoId={repoId}
+                      chapterTitle={chapter.title}
+                      currentContent={chapter.narration.content || ''}
+                      currentGeneratedBy={chapter.narration.generatedBy || 'DETERMINISTIC'}
+                      onRegenerated={handleNarrationRegenerated}
+                    />
+                  )}
                   {repoId && (
                     <button
                       onClick={e => { e.stopPropagation(); startEditNarration(chapter.id, chapter.narration?.content || ''); }}
@@ -597,6 +654,16 @@ export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
           </div>
         ))}
       </div>
+
+      {/* Export Dialog */}
+      <ExportDialog
+        chapters={chapters}
+        repoId={repoId || ''}
+        repoName={repoName || ''}
+        repoOwner={repoOwner || ''}
+        isOpen={exportDialogOpen}
+        onClose={() => setExportDialogOpen(false)}
+      />
     </div>
   );
 }

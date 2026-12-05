@@ -24,6 +24,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@commit-replay/analysis':
+        specifier: workspace:*
+        version: link:../../packages/analysis
       '@commit-replay/config':
         specifier: workspace:*
         version: link:../../packages/config
