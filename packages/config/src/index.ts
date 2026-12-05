@@ -9,6 +9,10 @@ export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
+  GITHUB_CLIENT_ID: z.string().optional(),
+  GITHUB_CLIENT_SECRET: z.string().optional(),
+  SESSION_SECRET: z.string().optional(),
+  NEXT_PUBLIC_APP_URL: z.string().url().optional(),
 });
 
 /**

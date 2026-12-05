@@ -70,6 +70,28 @@ export async function POST(request: Request) {
 
   // Bounded-resource rule: never queue two live jobs for the same repository.
   const workspace = await getDemoWorkspace();
+  const sessionCookie = request.headers.get('cookie')?.match(/cr_session=([^;]+)/)?.[1];
+  let userId = workspace.userId;
+  let organizationId = workspace.organizationId;
+
+  if (sessionCookie) {
+    const session = await prisma.session.findUnique({
+      where: { id: sessionCookie },
+      include: {
+        user: {
+          include: {
+            memberships: { take: 1, select: { organizationId: true } },
+          },
+        },
+      },
+    });
+    if (session && session.expires > new Date()) {
+      userId = session.user.id;
+      if (session.user.memberships[0]) {
+        organizationId = session.user.memberships[0].organizationId;
+      }
+    }
+  }
   const existing = await prisma.repository.findUnique({
     where: { owner_name: { owner, name } },
     select: { id: true },
@@ -92,7 +114,7 @@ export async function POST(request: Request) {
       githubId: syntheticGithubId(owner, name),
       name,
       owner,
-      organizationId: workspace.organizationId,
+      organizationId,
       // Remember local sources so "retry"/"re-index" works after page reloads.
       ...(local ? { clonePath: local } : {}),
     },
@@ -101,7 +123,7 @@ export async function POST(request: Request) {
   });
 
   const job = await prisma.indexingJob.create({
-    data: { userId: workspace.userId, repositoryId: repository.id, status: 'PENDING' },
+    data: { userId, repositoryId: repository.id, status: 'PENDING' },
     select: { id: true },
   });
 
@@ -113,8 +135,8 @@ export async function POST(request: Request) {
   await redis().lpush(QueueKeys.indexJobs, JSON.stringify(payload));
 
   await audit({
-    userId: workspace.userId,
-    organizationId: workspace.organizationId,
+    userId,
+    organizationId,
     action: 'repository.index_requested',
     resourceType: 'Repository',
     resourceId: repository.id,
