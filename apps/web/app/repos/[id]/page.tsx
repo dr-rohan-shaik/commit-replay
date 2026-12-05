@@ -143,7 +143,7 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
           <>
             <CommitCompare repoId={id} />
             <div className="mt-8 w-full">
-              <TimelineView commits={allCommits} chapters={chapters} />
+              <TimelineView commits={allCommits} chapters={chapters} repoId={id} />
             </div>
           </>
         )}

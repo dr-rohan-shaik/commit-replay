@@ -103,7 +103,7 @@ export default async function SharePage({ params }: { params: Promise<{ slug: st
           </p>
         ) : (
           <div className="mt-8 w-full">
-            <TimelineView commits={allCommits} chapters={chapters} />
+            <TimelineView commits={allCommits} chapters={chapters} repoId={repo.id} />
           </div>
         )}
 

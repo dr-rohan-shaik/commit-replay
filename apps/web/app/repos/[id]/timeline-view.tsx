@@ -16,9 +16,10 @@ const STATUS_ICONS: Record<string, string> = {
 interface TimelineViewProps {
   commits: Commit[];
   chapters: Chapter[];
+  repoId?: string;
 }
 
-export function TimelineView({ commits, chapters }: TimelineViewProps) {
+export function TimelineView({ commits, chapters, repoId }: TimelineViewProps) {
   const [expandedCommits, setExpandedCommits] = useState<Set<string>>(new Set());
   const [activeChapter, setActiveChapter] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -26,6 +27,8 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number | null>(null);
   const [bookmarkedChapters, setBookmarkedChapters] = useState<Set<string>>(new Set());
+  const [editingNarration, setEditingNarration] = useState<{ chapterId: string; content: string } | null>(null);
+  const [savingNarration, setSavingNarration] = useState(false);
 
   // Load bookmarks from localStorage on mount
   useEffect(() => {
@@ -140,8 +143,9 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
   };
 
   const shareChapter = async (chapterId: string, chapterTitle: string) => {
+    if (!repoId) return;
     try {
-      const res = await fetch(`/api/repos/share`, {
+      const res = await fetch(`/api/repos/${repoId}/share`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chapterId }),
@@ -156,6 +160,33 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
     } catch {
       alert('Failed to create share link');
     }
+  };
+
+  const startEditNarration = (chapterId: string, currentContent: string) => {
+    setEditingNarration({ chapterId, content: currentContent });
+  };
+
+  const saveNarration = async (chapterId: string, content: string) => {
+    setSavingNarration(true);
+    try {
+      const res = await fetch(`/api/repos/${repoId}/narration`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chapterId, content }),
+      });
+      if (!res.ok) throw new Error('Failed to save');
+      setEditingNarration(null);
+      // Reload page to show updated narration
+      window.location.reload();
+    } catch {
+      alert('Failed to save narration');
+    } finally {
+      setSavingNarration(false);
+    }
+  };
+
+  const cancelEditNarration = () => {
+    setEditingNarration(null);
   };
 
   const copySha = async (sha: string) => {
@@ -391,12 +422,23 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
                   </button>
                   <button
                     onClick={e => { e.stopPropagation(); shareChapter(chapter.id, chapter.title); }}
-                    className="p-1 rounded text-zinc-500 hover:text-sky-400 hover:bg-zinc-800 transition"
+                    className={cn("p-1 rounded text-zinc-500 hover:text-sky-400 hover:bg-zinc-800 transition", !repoId && 'opacity-50 cursor-not-allowed')}
                     title="Share this chapter"
                     aria-label="Share this chapter"
+                    disabled={!repoId}
                   >
                     ⤴
                   </button>
+                  {repoId && (
+                    <button
+                      onClick={e => { e.stopPropagation(); startEditNarration(chapter.id, chapter.narration?.content || ''); }}
+                      className="p-1 rounded text-zinc-500 hover:text-sky-400 hover:bg-zinc-800 transition"
+                      title="Edit narration"
+                      aria-label="Edit narration"
+                    >
+                      ✎
+                    </button>
+                  )}
                   <span className="text-xs text-zinc-500 ml-2">
                     {chapter.commitCount} commits
                   </span>
@@ -411,14 +453,43 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
               
               {chapter.narration?.content && (
                 <div className="mt-3 border-l-2 border-sky-800/60 pl-3 bg-sky-950/20">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-400/80">
-                      {chapter.narration.generatedBy === 'AI' ? '✨ AI Story' : 'Story Narrative'}
-                    </span>
-                  </div>
-                  <p className="whitespace-pre-wrap text-sm text-zinc-300">
-                    {chapter.narration.content}
-                  </p>
+                  {editingNarration?.chapterId === chapter.id ? (
+                    <div className="space-y-2">
+                      <textarea
+                        value={editingNarration.content}
+                        onChange={e => setEditingNarration(prev => prev ? { ...prev, content: e.target.value } : null)}
+                        className="w-full min-h-[120px] p-2 rounded border border-zinc-700 bg-zinc-900/40 text-sm text-zinc-200 outline-none focus:border-sky-500 resize-y font-sans"
+                        placeholder="Write your custom narration..."
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => saveNarration(chapter.id, editingNarration.content)}
+                          disabled={savingNarration}
+                          className="px-3 py-1.5 text-xs rounded border border-emerald-500/50 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 disabled:opacity-50"
+                        >
+                          {savingNarration ? 'Saving...' : 'Save'}
+                        </button>
+                        <button
+                          onClick={cancelEditNarration}
+                          className="px-3 py-1.5 text-xs rounded border border-zinc-700 bg-zinc-800/30 text-zinc-400 hover:bg-zinc-800"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-400/80">
+                          {chapter.narration.generatedBy === 'AI' ? '✨ AI Story' : 
+                           chapter.narration.generatedBy === 'USER_EDIT' ? '✎ Custom Story' : 'Story Narrative'}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-wrap text-sm text-zinc-300">
+                        {chapter.narration.content}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
             </div>
