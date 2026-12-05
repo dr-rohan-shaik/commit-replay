@@ -11,7 +11,10 @@ export async function generateNarration(
   commits: readonly GitCommit[],
   repoName: string,
 ): Promise<{ content: string; generatedBy: 'AI' | 'DETERMINISTIC' }> {
-  const apiKey = process.env.OPENAI_API_KEY;
+  const apiKey = process.env.AI_API_KEY || process.env.OPENAI_API_KEY;
+  const apiEndpoint = process.env.AI_API_ENDPOINT || 'https://api.openai.com/v1/chat/completions';
+  const modelName = process.env.AI_MODEL || 'gpt-4o-mini';
+
   const deterministicText = narrate(chapter, commits, { repositoryName: repoName });
 
   if (!apiKey) {
@@ -38,14 +41,14 @@ ${commitSummaries}
 Write a concise 2-3 sentence summary explaining what was built/changed in this chapter and why it matters. Keep it engaging and professional.`;
 
   try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const res = await fetch(apiEndpoint, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: 'gpt-4o-mini',
+        model: modelName,
         messages: [{ role: 'user', content: prompt }],
         max_tokens: 250,
         temperature: 0.7,
@@ -53,7 +56,7 @@ Write a concise 2-3 sentence summary explaining what was built/changed in this c
     });
 
     if (!res.ok) {
-      console.warn(`[ai] OpenAI API request failed (${res.status}), falling back to deterministic narration`);
+      console.warn(`[ai] AI API request failed (${res.status}), falling back to deterministic narration`);
       return { content: deterministicText, generatedBy: 'DETERMINISTIC' };
     }
 
