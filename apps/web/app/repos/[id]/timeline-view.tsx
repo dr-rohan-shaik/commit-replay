@@ -25,6 +25,110 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
   const [copiedSha, setCopiedSha] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number | null>(null);
+  const [bookmarkedChapters, setBookmarkedChapters] = useState<Set<string>>(new Set());
+
+  // Load bookmarks from localStorage on mount
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('commit-replay-bookmarks');
+      if (stored) setBookmarkedChapters(new Set(JSON.parse(stored)));
+    } catch {
+      // ignore parse errors
+    }
+  }, []);
+
+  // Save bookmarks to localStorage when they change
+  useEffect(() => {
+    try {
+      localStorage.setItem('commit-replay-bookmarks', JSON.stringify([...bookmarkedChapters]));
+    } catch {
+      // ignore write errors (private mode, etc.)
+    }
+  }, [bookmarkedChapters]);
+
+  const toggleBookmark = (chapterId: string) => {
+    setBookmarkedChapters(prev => {
+      const next = new Set(prev);
+      if (next.has(chapterId)) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
+    });
+  };
+
+  // Export chapter as Markdown file
+  const exportChapterMarkdown = (chapter: Chapter) => {
+    const lines: string[] = [
+      `# Chapter ${chapter.order + 1}: ${chapter.title}`,
+      '',
+      chapter.description ? `> ${chapter.description}` : '',
+      '',
+      chapter.narration?.content ? `## Story Narrative` : '',
+      chapter.narration?.content ?? '',
+      '',
+      `## Commits (${chapter.commitCount})`,
+      '',
+    ];
+
+    chapter.commits.forEach(commit => {
+      const title = commit.message.split('\n', 1)[0] ?? commit.message;
+      lines.push(`### ${commit.sha.slice(0, 7)} — ${title}`);
+      lines.push(`- **Author:** ${commit.authorName}`);
+      lines.push(`- **Date:** ${new Date(commit.authorDate).toLocaleString()}`);
+      lines.push(`- **Changes:** +${commit.insertions} / −${commit.deletions} (${commit.filesChanged} files)`);
+      if (commit.changedFiles && commit.changedFiles.length > 0) {
+        lines.push(`- **Files:**`);
+        commit.changedFiles.forEach(f => {
+          const status = STATUS_ICONS[f.status] || '';
+          lines.push(`  - ${status} ${f.path} (+${f.additions} / −${f.deletions})`);
+        });
+      }
+      lines.push('');
+    });
+
+    const markdown = lines.join('\n');
+    const blob = new Blob([markdown], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `chapter-${chapter.order + 1}-${chapter.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // Export commit summary as text file
+  const exportCommitSummary = (commit: Commit) => {
+    const lines: string[] = [
+      `Commit: ${commit.sha}`,
+      `Message: ${commit.message}`,
+      `Author: ${commit.authorName}`,
+      `Date: ${new Date(commit.authorDate).toLocaleString()}`,
+      `Stats: +${commit.insertions} / −${commit.deletions} (${commit.filesChanged} files)`,
+      '',
+      'Files:',
+    ];
+
+    if (commit.changedFiles && commit.changedFiles.length > 0) {
+      commit.changedFiles.forEach(f => {
+        const status = STATUS_ICONS[f.status] || '';
+        lines.push(`  ${status} ${f.path} (+${f.additions} / −${f.deletions})`);
+      });
+    } else {
+      lines.push('  (no file details available)');
+    }
+
+    const text = lines.join('\n');
+    const blob = new Blob([text], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `commit-${commit.sha.slice(0, 7)}-summary.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const toggleCommit = (sha: string) => {
     setExpandedCommits(prev => {
@@ -244,9 +348,32 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
                   </span>
                   {chapter.title}
                 </h3>
-                <span className="text-xs text-zinc-500">
-                  {chapter.commitCount} commits
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={e => { e.stopPropagation(); toggleBookmark(chapter.id); }}
+                    className={cn(
+                      'p-1 rounded transition',
+                      bookmarkedChapters.has(chapter.id)
+                        ? 'text-amber-400 bg-amber-500/10'
+                        : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800'
+                    )}
+                    title={bookmarkedChapters.has(chapter.id) ? 'Remove bookmark' : 'Bookmark chapter'}
+                    aria-label={bookmarkedChapters.has(chapter.id) ? 'Remove bookmark' : 'Bookmark chapter'}
+                  >
+                    {bookmarkedChapters.has(chapter.id) ? '★' : '☆'}
+                  </button>
+                  <button
+                    onClick={e => { e.stopPropagation(); exportChapterMarkdown(chapter); }}
+                    className="p-1 rounded text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 transition"
+                    title="Export chapter as Markdown"
+                    aria-label="Export chapter as Markdown"
+                  >
+                    ⬇
+                  </button>
+                  <span className="text-xs text-zinc-500 ml-2">
+                    {chapter.commitCount} commits
+                  </span>
+                </div>
               </div>
               
               {chapter.description && (
@@ -338,18 +465,30 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
                             </>
                           )}
 
-                          <button
-                            onClick={e => {
-                              e.stopPropagation();
-                              toggleCommit(commit.sha);
-                            }}
-                            className={cn(
-                              'mt-2 w-full border-t border-zinc-800/40 bg-zinc-800/30 px-3 py-2 text-xs',
-                              'text-zinc-500 hover:text-zinc-200 transition'
-                            )}
-                          >
-                            {isExpanded ? 'Hide changes' : 'Show changes'}
-                          </button>
+                          <div className="mt-2 flex items-center justify-between">
+                            <button
+                              onClick={e => {
+                                e.stopPropagation();
+                                exportCommitSummary(commit);
+                              }}
+                              className="text-xs text-zinc-500 hover:text-sky-400 transition"
+                              title="Export commit summary"
+                            >
+                              ⬇ Export summary
+                            </button>
+                            <button
+                              onClick={e => {
+                                e.stopPropagation();
+                                toggleCommit(commit.sha);
+                              }}
+                              className={cn(
+                                'px-3 py-1.5 text-xs border border-zinc-800 bg-zinc-800/30',
+                                'text-zinc-500 hover:text-zinc-200 hover:border-zinc-700 transition'
+                              )}
+                            >
+                              {isExpanded ? 'Hide changes' : 'Show changes'}
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
