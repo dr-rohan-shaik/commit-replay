@@ -35,6 +35,7 @@ function getClient(): PrismaClient {
 }
 
 export { Prisma, Plan, SubscriptionStatus, UsageType } from './generated/prisma/index.js';
+export type { ChangedFile } from './generated/prisma/index.js';
 
 function lazyPrisma(): PrismaClient {
   return new Proxy({} as PrismaClient, {

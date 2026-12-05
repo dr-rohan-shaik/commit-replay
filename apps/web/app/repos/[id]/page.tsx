@@ -3,19 +3,10 @@ import { notFound } from 'next/navigation';
 import { prisma } from '@commit-replay/database';
 import { IndexProgress, type ProgressSnapshot } from './progress';
 import { RetryButton } from './retry-button';
+import { TimelineView } from './timeline-view';
+import type { Chapter } from './types';
 
 export const dynamic = 'force-dynamic';
-
-interface CommitRowData {
-  sha: string;
-  message: string;
-  authorName: string;
-  authorDate: Date;
-  insertions: number;
-  deletions: number;
-  filesChanged: number;
-  isMerge: boolean;
-}
 
 export default async function RepoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -81,17 +72,52 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
 
   // Indexed → the replay itself.
   if (repo.indexedAt) {
-    const chapters = await prisma.changeChapter.findMany({
+    const chaptersData = await prisma.changeChapter.findMany({
       where: { repositoryId: repo.id },
       orderBy: { order: 'asc' },
       include: {
         narration: true,
         commits: {
           orderBy: { authorDate: 'desc' },
-          select: { sha: true, message: true, authorName: true, authorDate: true, insertions: true, deletions: true, filesChanged: true, isMerge: true },
+          include: {
+            changedFiles: true,
+          },
         },
       },
     });
+
+    // Transform to frontend types
+    const chapters: Chapter[] = chaptersData.map(c => ({
+      id: c.id,
+      order: c.order,
+      title: c.title,
+      description: c.description,
+      commitCount: c.commitCount,
+      startSha: c.startSha,
+      endSha: c.endSha,
+      narration: c.narration || undefined,
+      commits: c.commits.map(commit => ({
+        sha: commit.sha,
+        message: commit.message,
+        authorName: commit.authorName,
+        authorDate: commit.authorDate.toISOString(),
+        insertions: commit.insertions,
+        deletions: commit.deletions,
+        filesChanged: commit.filesChanged,
+        isMerge: commit.isMerge,
+        changedFiles: commit.changedFiles.map(f => ({
+          path: f.path,
+          oldPath: f.oldPath ?? undefined,
+          additions: f.additions,
+          deletions: f.deletions,
+          status: f.status,
+          fileType: f.fileType,
+        })) || undefined,
+      })),
+    }));
+
+    // Flatten all commits for timeline
+    const allCommits = chapters.flatMap(c => c.commits);
 
     return (
       <Shell>
@@ -113,63 +139,10 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
             No chapters were generated — the repository may have no commits on the indexed branch.
           </p>
         ) : (
-          <nav className="mt-8 flex flex-wrap gap-2">
-            {chapters.map((chapter) => (
-              <a
-                key={chapter.id}
-                href={`#chapter-${chapter.order}`}
-                className="rounded-full border border-zinc-800 bg-zinc-900/60 px-3 py-1.5 text-xs text-zinc-300 transition hover:border-sky-700 hover:text-sky-300"
-              >
-                {chapter.order + 1}. {chapter.title}
-              </a>
-            ))}
-          </nav>
+          <div className="mt-8 w-full">
+            <TimelineView commits={allCommits} chapters={chapters} />
+          </div>
         )}
-
-        <ol className="mt-8 w-full space-y-6">
-          {chapters.map((chapter) => (
-            <li
-              key={chapter.id}
-              id={`chapter-${chapter.order}`}
-              className="scroll-mt-6 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-6"
-            >
-              <header className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-xl font-semibold text-zinc-100">
-                  <span className="mr-2 font-mono text-sm text-sky-400">
-                    {String(chapter.order + 1).padStart(2, '0')}
-                  </span>
-                  {chapter.title}
-                </h2>
-                <span className="text-xs text-zinc-500">
-                  {chapter.commitCount} commit{chapter.commitCount === 1 ? '' : 's'}
-                  {chapter.startSha ? ` · ${chapter.startSha.slice(0, 7)}…${chapter.endSha?.slice(0, 7)}` : ''}
-                </span>
-              </header>
-
-              {chapter.description && (
-                <p className="mt-2 text-sm text-zinc-400">{chapter.description}</p>
-              )}
-              {chapter.narration?.content && (
-                <div className="mt-4 border-l-2 border-sky-800/60 pl-4">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-400/80">
-                      {chapter.narration.generatedBy === 'AI' ? '✨ AI Story' : 'Story Narrative'}
-                    </span>
-                  </div>
-                  <p className="whitespace-pre-wrap text-sm leading-6 text-zinc-300">
-                    {chapter.narration.content}
-                  </p>
-                </div>
-              )}
-
-              <ul className="mt-5 divide-y divide-zinc-800/70 border-t border-zinc-800/70">
-                {chapter.commits.map((commit) => (
-                  <CommitRow key={commit.sha} commit={commit} />
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ol>
       </Shell>
     );
   }
@@ -232,31 +205,5 @@ function ReplayHeader({
         <RetryButton {...retrySource} label="Re-index" />
       </div>
     </header>
-  );
-}
-
-function CommitRow({ commit }: { commit: CommitRowData }) {
-  const title = commit.message.split('\n', 1)[0] ?? commit.message;
-  return (
-    <li className="flex items-center justify-between gap-4 py-2.5 text-sm">
-      <div className="min-w-0">
-        <p className="truncate text-zinc-200">
-          {commit.isMerge && <span className="mr-1.5 text-xs text-violet-400">merge</span>}
-          {title}
-        </p>
-        <p className="mt-0.5 text-xs text-zinc-500">
-          <span className="font-mono text-zinc-400">{commit.sha.slice(0, 7)}</span>
-          {' · '}
-          {commit.authorName}
-          {' · '}
-          {commit.authorDate.toISOString().slice(0, 10)}
-        </p>
-      </div>
-      <div className="shrink-0 text-right font-mono text-xs">
-        <span className="text-emerald-400">+{commit.insertions}</span>{' '}
-        <span className="text-red-400">−{commit.deletions}</span>
-        <span className="ml-2 text-zinc-600">{commit.filesChanged}f</span>
-      </div>
-    </li>
   );
 }
