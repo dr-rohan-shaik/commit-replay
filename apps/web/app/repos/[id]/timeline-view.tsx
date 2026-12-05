@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import type { Commit, Chapter } from './types';
 import { CommitDiff } from './commit-diff';
@@ -21,6 +21,10 @@ interface TimelineViewProps {
 export function TimelineView({ commits, chapters }: TimelineViewProps) {
   const [expandedCommits, setExpandedCommits] = useState<Set<string>>(new Set());
   const [activeChapter, setActiveChapter] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [copiedSha, setCopiedSha] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentChapterIndex, setCurrentChapterIndex] = useState<number | null>(null);
 
   const toggleCommit = (sha: string) => {
     setExpandedCommits(prev => {
@@ -29,6 +33,71 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
       else next.add(sha);
       return next;
     });
+  };
+
+  const copySha = async (sha: string) => {
+    try {
+      await navigator.clipboard.writeText(sha);
+      setCopiedSha(sha);
+      setTimeout(() => setCopiedSha(null), 1500);
+    } catch {
+      // Clipboard may be unavailable (e.g., insecure context); fail silently.
+    }
+  };
+
+  // Replay animation: step through chapters one at a time.
+  useEffect(() => {
+    if (!isPlaying || chapters.length === 0) return;
+    if (currentChapterIndex === null) {
+      setCurrentChapterIndex(0);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (currentChapterIndex >= chapters.length - 1) {
+        setIsPlaying(false);
+        return;
+      }
+      setCurrentChapterIndex(currentChapterIndex + 1);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [isPlaying, currentChapterIndex, chapters.length]);
+
+  // Keep the active chapter in sync with the replay cursor.
+  useEffect(() => {
+    if (currentChapterIndex !== null && chapters[currentChapterIndex]) {
+      setActiveChapter(chapters[currentChapterIndex].order);
+    }
+  }, [currentChapterIndex, chapters]);
+
+  // Keyboard shortcut: left/right arrows move between chapters.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      // Skip when typing in the search box.
+      if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      setActiveChapter(prev => {
+        if (prev === null) return chapters[0]?.order ?? null;
+        const idx = chapters.findIndex(c => c.order === prev);
+        const nextIdx = e.key === 'ArrowRight'
+          ? Math.min(idx + 1, chapters.length - 1)
+          : Math.max(idx - 1, 0);
+        return chapters[nextIdx]?.order ?? prev;
+      });
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  // Filter commits within a chapter by the search query.
+  const matchesSearch = (commit: Commit, query: string) => {
+    if (!query.trim()) return true;
+    const q = query.toLowerCase();
+    return (
+      commit.message.toLowerCase().includes(q) ||
+      commit.authorName.toLowerCase().includes(q) ||
+      commit.sha.toLowerCase().includes(q)
+    );
   };
 
   const formatDate = (date: string) => {
@@ -53,6 +122,67 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
 
   return (
     <div className="space-y-6">
+      {/* Search and Playback Controls */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1">
+          <input
+            type="text"
+            placeholder="Search commits by message, author, or SHA..."
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            className="w-full h-10 rounded-lg border border-zinc-800 bg-zinc-900/40 px-4 text-sm text-zinc-200 outline-none transition placeholder:text-zinc-500 focus:border-sky-500/50 focus:bg-zinc-900/60"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+              title="Clear search"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setIsPlaying(!isPlaying);
+              if (!isPlaying && currentChapterIndex === null) {
+                setCurrentChapterIndex(0);
+              }
+            }}
+            className={cn(
+              'flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium transition',
+              isPlaying
+                ? 'bg-amber-500/10 text-amber-500 border border-amber-500/50 hover:bg-amber-500/20'
+                : 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/50 hover:bg-emerald-500/20'
+            )}
+          >
+            {isPlaying ? (
+              <>
+                <span className="text-[10px]">■</span> Pause Replay
+              </>
+            ) : (
+              <>
+                <span className="text-[10px]">▶</span> {currentChapterIndex === null ? 'Play Story' : 'Resume Replay'}
+              </>
+            )}
+          </button>
+          {currentChapterIndex !== null && (
+            <button
+              onClick={() => {
+                setIsPlaying(false);
+                setCurrentChapterIndex(null);
+                setActiveChapter(null);
+              }}
+              className="flex h-10 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-200"
+              title="Stop and reset"
+            >
+              ⟲
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Timeline visualization */}
       <div className="border border-zinc-800/60 rounded-lg bg-zinc-900/40 p-4">
         <h3 className="text-sm font-medium text-zinc-300 mb-3">Timeline</h3>
@@ -144,30 +274,39 @@ export function TimelineView({ commits, chapters }: TimelineViewProps) {
               <div className="border-t border-zinc-800/60 bg-zinc-800/10">
                 <div className="max-h-96 overflow-y-auto">
                   <div className="divide-y divide-zinc-800/40">
-                    {chapter.commits.map(commit => {
+                    {chapter.commits.filter(c => matchesSearch(c, searchQuery)).map(commit => {
                       const title = commit.message.split('\n', 1)[0] ?? commit.message;
                       const isExpanded = expandedCommits.has(commit.sha);
                       
                       return (
                         <div
                           key={commit.sha}
-                          className="p-3 hover:bg-zinc-800/20 transition"
+                          className="p-3 hover:bg-zinc-800/20 transition group"
                         >
                           <div className="flex items-start justify-between">
-                            <div className="flex-1">
+                            <div className="flex-1 min-w-0">
                               <p className="text-sm text-zinc-200">
                                 {commit.isMerge && (
                                   <span className="mr-1.5 text-xs text-violet-400">merge</span>
                                 )}
                                 {title}
                               </p>
-                              <p className="mt-0.5 text-xs text-zinc-500">
-                                <span className="font-mono text-zinc-400">{commit.sha.slice(0, 7)}</span>
-                                {' · '}
-                                {commit.authorName}
-                                {' · '}
-                                {formatDate(commit.authorDate)}
-                              </p>
+                              <div className="mt-0.5 flex items-center gap-2 text-xs text-zinc-500">
+                                <button
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    copySha(commit.sha);
+                                  }}
+                                  className="font-mono text-zinc-400 hover:text-sky-400 transition"
+                                  title="Copy SHA"
+                                >
+                                  {copiedSha === commit.sha ? 'Copied!' : commit.sha.slice(0, 7)}
+                                </button>
+                                <span>·</span>
+                                <span>{commit.authorName}</span>
+                                <span>·</span>
+                                <span>{formatDate(commit.authorDate)}</span>
+                              </div>
                             </div>
                             <div className="shrink-0">
                               <div className="flex items-center gap-3 text-xs font-mono text-zinc-400">
