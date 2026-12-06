@@ -1,16 +1,31 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
+import { headers } from 'next/headers';
 import { prisma } from '@commit-replay/database';
 import { IndexProgress, type ProgressSnapshot } from './progress';
 import { RetryButton } from './retry-button';
 import { TimelineView } from './timeline-view';
 import { CommitCompare } from './commit-compare';
 import type { Chapter } from './types';
+import { getCurrentUser, requireRepoAccess } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
 export default async function RepoPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+
+  // Require a signed-in user; the landing page offers the sign-in button.
+  const user = await getCurrentUser(await headers());
+  if (!user) {
+    redirect('/');
+  }
+
+  // Verify user has access to this repository
+  try {
+    await requireRepoAccess(id, user);
+  } catch {
+    notFound(); // Treat forbidden as not found to avoid info leak
+  }
 
   const repo = await prisma.repository.findUnique({
     where: { id },

@@ -24,7 +24,7 @@ const commit = await prisma.commit.create({
   },
 });
 const found = await prisma.commit.findUnique({
-  where: { sha: "abc123" },
+  where: { id: "abc123" },
   include: { repository: true },
 });
 if (!found) throw new Error("commit not found after insert");
@@ -34,7 +34,7 @@ console.log("org:", org.id);
 console.log("repo:", repo.id);
 console.log("commit round-trip:", found.sha, "→ repo", found.repository.name);
 
-await prisma.commit.delete({ where: { sha: "abc123" } });
+await prisma.commit.delete({ where: { id: "abc123" } });
 await prisma.repository.delete({ where: { id: repo.id } });
 await prisma.organization.delete({ where: { id: org.id } });
 await prisma.user.delete({ where: { id: user.id } });

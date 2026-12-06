@@ -26,6 +26,7 @@ Perfect for onboarding new developers, showcasing project milestones, or simply 
 - **Graceful fallback**: If API fails, uses deterministic template-based narration
 - **Customizable models**: Choose from `gpt-4o-mini`, `gpt-4o`, `meta/llama-3.1-70b`, or any compatible model
 - **Flexible endpoints**: Set `AI_API_ENDPOINT` for local LLMs, NVIDIA NIM, or any custom endpoint
+- **SSRF protection**: Custom endpoints validated against allowlist, HTTPS-only, private IP block
 
 ### 🖥️ Beautiful UI Components
 - **TimelineView**: Chapter-based timeline with interactive navigation
@@ -38,12 +39,18 @@ Perfect for onboarding new developers, showcasing project milestones, or simply 
 - **Usage tracking** for quota enforcement
 - **Detailed commit statistics** (additions, deletions, files changed)
 
-### 🔒 Secure & Production-Ready
+### 🔒 Secure & Production-Ready (Hardened)
 - **GitHub OAuth** with proper CSRF protection
-- **Stripe billing** with plan quotas and usage tracking
+- **Stripe billing** with **webhook signature verification**
 - **PostgreSQL + Redis** for persistent storage and real-time events
 - **HTTP-only sessions** with secure cookie handling
-- **Role-based access** for multi-user repositories
+- **Role-based access** for multi-user repositories (organization-scoped)
+- **Ownership checks** on all API routes (`requireRepoAccess` helper)
+- **AES-256-GCM encryption at rest** for OAuth access tokens
+- **Idempotent job enqueue** with deduplication
+- **Resumable indexing** with checkpoint-based resume
+- **Atomic derived-data swap** (no pre-deletes — zero-downtime re-index)
+- **Dead-letter queue** for poison messages (max 3 retries)
 
 ---
 
@@ -92,7 +99,7 @@ Visit **`http://localhost:3000`** in your browser to see the app running locally
 
 ### 1. Add a Repository
 - Click "GitHub repository" or "Local path (dev)"
-- Enter repository name (e.g., `facebook/react`) or local path
+- Enter repository name (e.g., `dr-rohan-shaik/jellyfish-world`) or local path
 - Select branch (defaults to main)
 
 ### 2. Watch the Indexing Process
@@ -100,17 +107,18 @@ Visit **`http://localhost:3000`** in your browser to see the app running locally
 - Indexing progress shows in real-time via SSE events
 - Once complete, you can explore the full replay
 
-### 2. Explore the Timeline
-- **Timeline view**: See chapters over time (1/15/2024 → 1/16/2024)
+### 3. Explore the Timeline
+- **Timeline view**: See chapters over time
 - **Chapter cards**: Click on chapters to see detailed narratives
 - **Commit details**: Click individual commits to see diffs and author info
 
-### 3. AI Narration
+### 4. AI Narration
 - AI-generated narratives appear in each chapter
 - If `OPENAI_API_KEY` is set, uses AI narration
 - If not, uses deterministic template-based narration (always works)
+- **Regenerate with AI**: Click "Re-generate" on any chapter to try a different provider/model
 
-### 4. Billing & Quotas
+### 5. Billing & Quotas
 - Free tier available (limited repos/chapters)
 - Paid plans with Stripe integration for higher quotas
 - Real-time usage tracking in `/api/repos/route.ts`
@@ -122,35 +130,44 @@ Visit **`http://localhost:3000`** in your browser to see the app running locally
 ### Frontend (Next.js 15 App Router)
 - **App Router**: File-based routing with `app/` directory
 - **Server Components**: Server-side data fetching and rendering
-- **App Router**: File-based routing with `app/` directory
 - **Tailwind CSS**: Utility-first styling with responsive design
 - **TypeScript**: Full type safety across all components
 
 ### Backend (Node.js + Worker)
-- **Worker Architecture**: BullMQ queue system with Redis
-- **Indexing Pipeline**: 
+- **Worker Architecture**: BullMQ-style Redis queue (custom implementation)
+- **Indexing Pipeline**:
   - Git clone → commit extraction → chapter grouping → narration
   - Uses GitCLI for repository analysis
+  - **Blobless clone with authenticated lazy fetches** (no tokens in URLs)
+  - **Paginated commit log** with `skip`/`maxCount` (no 10k cap)
   - Stores intermediate results in PostgreSQL
 
 ### Database (PostgreSQL + Redis)
 - **PostgreSQL**: Stores repositories, commits, chapters, users
+  - **Composite unique on Commit (repositoryId, sha)** for fork safety
+  - **AES-256-GCM encrypted** `access_token` in Account table
 - **Redis**: Used for:
   - Real-time indexing progress (SSE events)
-  - Background job queue management (BullMQ)
+  - Background job queue management
   - Session storage and rate limiting
+  - Idempotency keys (`cr:idempotency:index`)
 
 ### AI Integration
-- **Narration Engine**: `apps/worker/src/ai.ts`
+- **Narration Engine**: `apps/worker/src/ai.ts` + `apps/web/app/api/repos/[id]/narration/regenerate/route.ts`
 - **Flexible API**: Supports any OpenAI-compatible endpoint
 - **Deterministic Fallback**: Template-based narration when API unavailable
 - **Prompt Engineering**: Optimized prompts for clear, engaging narratives
 
 ### Security Features
 - **GitHub OAuth**: Proper OAuth flow with state parameter verification
-- **Session Management**: HttpOnly cookies with SameSite=Lax
+- **Session Management**: HttpOnly cookies with SameSite=Lax; anonymous requests are never
+  impersonated (no silent demo fallback — `getCurrentUser` returns null)
 - **Rate Limiting**: API rate limiting for security
 - **Input Validation**: All user inputs validated before processing
+- **Authorization**: Organization-membership checks (`requireRepoAccess`) on all repo-scoped
+  routes; landing-page repo list scoped to the signed-in user's org
+- **Encryption**: AES-256-GCM for secrets at rest (`apps/web/lib/crypto.ts`)
+- **SSRF Protection**: Custom AI endpoints validated (allowlisted hosts, HTTPS-only, RFC1918 block)
 
 ---
 

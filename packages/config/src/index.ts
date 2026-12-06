@@ -11,6 +11,7 @@ export const EnvSchema = z.object({
   REDIS_URL: z.string().url(),
   GITHUB_CLIENT_ID: z.string().optional(),
   GITHUB_CLIENT_SECRET: z.string().optional(),
+  GITHUB_TOKEN: z.string().optional(),
   SESSION_SECRET: z.string().optional(),
   NEXT_PUBLIC_APP_URL: z.string().url().optional(),
   OPENAI_API_KEY: z.string().optional(),

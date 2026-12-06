@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
+import { getCurrentUser, requireRepoAccess } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,22 +12,19 @@ export async function POST(
   const body = await req.json();
   const { chapterId } = body;
 
-  // Get user from session cookie (same pattern as other routes)
-  const sessionCookie = req.headers.get('cookie')?.match(/cr_session=([^;]+)/)?.[1];
-  let userId: string | null = null;
-  
-  if (sessionCookie) {
-    const session = await prisma.session.findUnique({
-      where: { id: sessionCookie },
-      select: { userId: true, expires: true },
-    });
-    if (session && session.expires > new Date()) {
-      userId = session.userId;
-    }
+  // Get authenticated user
+  const user = await getCurrentUser(req.headers);
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  if (!userId) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // Verify user has access to this repository
+  try {
+    await requireRepoAccess(id, user);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Forbidden';
+    const status = msg.includes('not found') ? 404 : 403;
+    return NextResponse.json({ error: msg }, { status });
   }
 
   const repo = await prisma.repository.findUnique({
@@ -46,7 +44,7 @@ export async function POST(
         name: `${repo.owner}/${repo.name}`,
         slug: `${repo.owner}-${repo.name}-${Date.now()}`,
         repositoryId: repo.id,
-        ownerUserId: userId,
+        ownerUserId: user.id,
         visibility: 'PUBLIC', // Auto-publish for sharing
         status: 'PUBLISHED',
         publishedAt: new Date(),

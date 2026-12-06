@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
 import { Git } from '@commit-replay/git';
+import { getCurrentUser, requireRepoAccess } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +19,21 @@ export async function GET(
       { error: 'Both "from" and "to" parameters are required' },
       { status: 400 }
     );
+  }
+
+  // Get authenticated user
+  const user = await getCurrentUser(req.headers);
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  // Verify user has access to this repository
+  try {
+    await requireRepoAccess(id, user);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Forbidden';
+    const status = msg.includes('not found') ? 404 : 403;
+    return NextResponse.json({ error: msg }, { status });
   }
 
   const repo = await prisma.repository.findUnique({
@@ -41,14 +57,14 @@ export async function GET(
 
     const diff = await Git.diff(repo.clonePath, fromSha, toSha);
 
-    // Get commit info for both refs
+    // Get commit info for both refs (scoped to this repository)
     const [fromCommit, toCommit] = await Promise.all([
       prisma.commit.findUnique({
-        where: { sha: fromSha },
+        where: { repositoryId_sha: { repositoryId: id, sha: fromSha } },
         include: { changedFiles: true },
       }),
       prisma.commit.findUnique({
-        where: { sha: toSha },
+        where: { repositoryId_sha: { repositoryId: id, sha: toSha } },
         include: { changedFiles: true },
       }),
     ]);

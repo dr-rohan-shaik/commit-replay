@@ -31,9 +31,10 @@ const queue = createQueue(redis);
 
 // Recording stub — no real queue interaction during the pipeline test.
 const recordingQueue: QueueHandle = {
-  enqueue: async () => {},
+  enqueue: async () => true,
   take: async () => null,
   ack: async () => {},
+  requeue: async () => false,
   publish: async (event: IndexEvent) => {
     events.push(event);
   },
@@ -80,7 +81,7 @@ after(async () => {
 });
 
 test('pipeline indexes the fixture end-to-end', async () => {
-  const payload: IndexJobPayload = { jobId, repositoryId, source: { kind: 'local', path: FIXTURE } };
+  const payload: IndexJobPayload = { jobId, repositoryId, source: { kind: 'local', path: FIXTURE }, attempt: 1 };
   const result = await runIndexJob(payload, recordingQueue as never);
 
   // Fixture: 7 commits (foundation, auth, entry, ui, styling, merge, format).
@@ -148,7 +149,7 @@ test('pipeline indexes the fixture end-to-end', async () => {
 
 test('pipeline is idempotent on re-run', async () => {
   events.length = 0;
-  const payload: IndexJobPayload = { jobId, repositoryId, source: { kind: 'local', path: FIXTURE } };
+  const payload: IndexJobPayload = { jobId, repositoryId, source: { kind: 'local', path: FIXTURE }, attempt: 1 };
   await runIndexJob(payload, recordingQueue as never);
 
   assert.equal(await prisma.commit.count({ where: { repositoryId } }), 7);
@@ -167,6 +168,7 @@ test('queue round-trips payloads through Redis', async () => {
     jobId: 'q-test-job',
     repositoryId: 'q-test-repo',
     source: { kind: 'local', path: FIXTURE },
+    attempt: 1,
   };
 
   await queue.enqueue(payload);

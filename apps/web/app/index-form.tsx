@@ -29,6 +29,11 @@ export function IndexForm() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
+      if (res.status === 401) {
+        setError('Sign in to index repositories.');
+        setBusy(false);
+        return;
+      }
       const data: { repositoryId?: string; error?: string } = await res.json();
       if (!res.ok || !data.repositoryId) {
         throw new Error(data.error ?? `request failed (${res.status})`);

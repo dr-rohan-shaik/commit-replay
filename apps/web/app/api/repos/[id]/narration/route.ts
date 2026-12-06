@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
+import { getCurrentUser, requireRepoAccess } from '@/lib/session';
+import { getOrCreateReplay } from '@/lib/replay';
 
 export const dynamic = 'force-dynamic';
 
@@ -7,22 +9,20 @@ export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  const sessionCookie = req.headers.get('cookie')?.match(/cr_session=([^;]+)/)?.[1];
-  let userId: string | null = null;
-  
-  if (sessionCookie) {
-    const session = await prisma.session.findUnique({
-      where: { id: sessionCookie },
-      select: { userId: true, expires: true },
-    });
-    if (session && session.expires > new Date()) {
-      userId = session.userId;
-    }
+  const { id: repoId } = await context.params;
+
+  const user = await getCurrentUser(req.headers);
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  if (!userId) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // Verify user has access to this repository
+  try {
+    await requireRepoAccess(repoId, user);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Forbidden';
+    const status = msg.includes('not found') ? 404 : 403;
+    return NextResponse.json({ error: msg }, { status });
   }
 
   const body = await req.json();
@@ -32,20 +32,14 @@ export async function PATCH(
     return NextResponse.json({ error: 'chapterId and content are required' }, { status: 400 });
   }
 
-  // Verify user owns/has access to the repo
+  // Verify chapter belongs to this repository
   const chapter = await prisma.changeChapter.findUnique({
     where: { id: chapterId },
-    include: { repository: { include: { replays: true } } },
+    select: { id: true, repositoryId: true, title: true },
   });
 
-  if (!chapter) {
+  if (!chapter || chapter.repositoryId !== repoId) {
     return NextResponse.json({ error: 'Chapter not found' }, { status: 404 });
-  }
-
-  // Check if user owns a replay for this repo
-  const replay = chapter.repository.replays.find(r => r.ownerUserId === userId);
-  if (!replay) {
-    return NextResponse.json({ error: 'Not authorized to edit this chapter' }, { status: 403 });
   }
 
   // Update or create narration
@@ -61,6 +55,12 @@ export async function PATCH(
       generatedBy: 'USER_EDIT',
     },
   });
+
+  // Resolve the replay for version history
+  const replay = await getOrCreateReplay(repoId, user.id);
+  if (!replay) {
+    return NextResponse.json({ error: 'Repository not found' }, { status: 404 });
+  }
 
   // Create a new version of the replay with the edit
   await prisma.replayVersion.create({

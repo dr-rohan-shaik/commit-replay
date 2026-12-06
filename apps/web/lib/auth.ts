@@ -9,6 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { prisma } from '@commit-replay/database';
 import { loadDotEnv } from '@commit-replay/config';
+import { encrypt, decrypt } from './crypto';
 
 loadDotEnv();
 
@@ -140,7 +141,8 @@ export async function authenticateGithubUser(ghUser: GithubUser, accessToken: st
     select: { id: true },
   });
 
-  // 2. Upsert OAuth Account link
+  // 2. Upsert OAuth Account link (encrypt access token at rest)
+  const encryptedToken = encrypt(accessToken);
   await prisma.account.upsert({
     where: {
       provider_providerAccountId: {
@@ -153,12 +155,12 @@ export async function authenticateGithubUser(ghUser: GithubUser, accessToken: st
       type: 'oauth',
       provider: 'github',
       providerAccountId,
-      access_token: accessToken,
+      access_token: encryptedToken,
       scope: 'read:user user:email repo',
       token_type: 'bearer',
     },
     update: {
-      access_token: accessToken,
+      access_token: encryptedToken,
     },
   });
 

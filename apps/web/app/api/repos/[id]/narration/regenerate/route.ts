@@ -3,6 +3,8 @@ import { prisma } from '@commit-replay/database';
 import { narrate } from '@commit-replay/analysis';
 import type { PlannedChapter } from '@commit-replay/analysis';
 import type { GitCommit } from '@commit-replay/git';
+import { getCurrentUser, requireRepoAccess } from '@/lib/session';
+import { getOrCreateReplay } from '@/lib/replay';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +19,7 @@ interface RegenerateNarrationRequest {
   prompt?: string;
 }
 
-// Provider configurations
+// Provider configurations (allowlisted endpoints)
 const PROVIDER_CONFIGS: Record<string, { endpoint: string; defaultModel: string; headers: (key: string) => Record<string, string> }> = {
   openai: {
     endpoint: 'https://api.openai.com/v1/chat/completions',
@@ -47,21 +49,72 @@ const PROVIDER_CONFIGS: Record<string, { endpoint: string; defaultModel: string;
     }),
   },
   ollama: {
+    // Note: localhost allowed only for ollama; validated separately
     endpoint: 'http://localhost:11434/api/chat',
     defaultModel: 'llama3.2',
     headers: () => ({
       'content-type': 'application/json',
     }),
   },
-  custom: {
-    endpoint: '',
-    defaultModel: '',
-    headers: (key: string) => ({
-      'content-type': 'application/json',
-      authorization: `Bearer ${key}`,
-    }),
-  },
 };
+
+/** Validate URL against SSRF: must be HTTPS (except ollama localhost), not private IP, not localhost (except ollama). */
+function validateEndpoint(url: string, provider: string): { valid: boolean; error?: string } {
+  try {
+    const u = new URL(url);
+    
+    // Only allow HTTP/HTTPS
+    if (!['http:', 'https:'].includes(u.protocol)) {
+      return { valid: false, error: 'Only HTTP/HTTPS endpoints allowed' };
+    }
+
+    // Ollama is special-cased to allow localhost
+    if (provider === 'ollama') {
+      if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1') {
+        return { valid: true };
+      }
+      // If not localhost, must be HTTPS
+      if (u.protocol !== 'https:') {
+        return { valid: false, error: 'Remote Ollama endpoints must use HTTPS' };
+      }
+    }
+
+    // All other providers: must be HTTPS
+    if (u.protocol !== 'https:') {
+      return { valid: false, error: 'Only HTTPS endpoints allowed' };
+    }
+
+    // Block private/internal IP ranges (RFC 1918, loopback, link-local, multicast, reserved)
+    const hostname = u.hostname;
+    if (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname.endsWith('.local') ||
+      /^10\./.test(hostname) ||
+      /^192\.168\./.test(hostname) ||
+      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostname) || // 172.16-31
+      /^169\.254\./.test(hostname) || // link-local
+      /^127\./.test(hostname) || // loopback
+      /^0\./.test(hostname) || // reserved
+      /^22[4-9]\./.test(hostname) || /^23[0-9]\./.test(hostname) // multicast
+    ) {
+      return { valid: false, error: 'Private/internal IP addresses and localhost are not allowed' };
+    }
+
+    // For custom provider, allow any HTTPS domain (but not IPs directly for safety? allow domains)
+    if (provider === 'custom') {
+      // Require a hostname, not bare IP (forces DNS resolution)
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) {
+        return { valid: false, error: 'Custom endpoint must use a hostname, not an IP address' };
+      }
+    }
+
+    return { valid: true };
+  } catch {
+    return { valid: false, error: 'Invalid URL format' };
+  }
+}
 
 function buildPrompt(chapter: any, commits: any[], repoName: string, customPrompt?: string): string {
   if (customPrompt) {
@@ -170,24 +223,21 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  
-  // Get user from session cookie
-  const sessionCookie = req.headers.get('cookie')?.match(/cr_session=([^;]+)/)?.[1];
-  let userId: string | null = null;
-  
-  if (sessionCookie) {
-    const session = await prisma.session.findUnique({
-      where: { id: sessionCookie },
-      select: { userId: true, expires: true },
-    });
-    if (session && session.expires > new Date()) {
-      userId = session.userId;
-    }
+  const { id: repoId } = await context.params;
+
+  // Get authenticated user
+  const user = await getCurrentUser(req.headers);
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  if (!userId) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // Verify user has access to this repository
+  try {
+    await requireRepoAccess(repoId, user);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Forbidden';
+    const status = msg.includes('not found') ? 404 : 403;
+    return NextResponse.json({ error: msg }, { status });
   }
 
   const body = await req.json() as RegenerateNarrationRequest;
@@ -211,16 +261,25 @@ export async function POST(
     return NextResponse.json({ error: 'Invalid provider' }, { status: 400 });
   }
 
-  // For custom provider, require endpoint and API key
+  // For custom provider, require endpoint and API key + validate SSRF
   if (provider === 'custom' && (!customEndpoint || !customApiKey)) {
     return NextResponse.json({ error: 'Custom provider requires endpoint and API key' }, { status: 400 });
   }
 
-  // Get chapter and verify ownership
+  // SSRF validation for custom endpoint
+  const endpointToValidate = customEndpoint || PROVIDER_CONFIGS[provider]?.endpoint;
+  if (endpointToValidate) {
+    const validation = validateEndpoint(endpointToValidate, provider);
+    if (!validation.valid) {
+      return NextResponse.json({ error: `Invalid endpoint: ${validation.error}` }, { status: 400 });
+    }
+  }
+
+  // Get chapter and verify it belongs to this repository
   const chapter = await prisma.changeChapter.findUnique({
     where: { id: chapterId },
     include: { 
-      repository: { include: { replays: true } },
+      repository: { select: { id: true, owner: true, name: true } },
       commits: { 
         orderBy: { authorDate: 'desc' },
         include: { changedFiles: true },
@@ -228,14 +287,8 @@ export async function POST(
     },
   });
 
-  if (!chapter) {
+  if (!chapter || chapter.repository.id !== repoId) {
     return NextResponse.json({ error: 'Chapter not found' }, { status: 404 });
-  }
-
-  // Check if user owns a replay for this repo
-  const replay = chapter.repository.replays.find(r => r.ownerUserId === userId);
-  if (!replay) {
-    return NextResponse.json({ error: 'Not authorized to regenerate narration for this chapter' }, { status: 403 });
   }
 
   // Get the AI provider API key from environment or request
@@ -346,6 +399,12 @@ export async function POST(
       generatedBy,
     },
   });
+
+  // Resolve the replay for version history
+  const replay = await getOrCreateReplay(repoId, user.id);
+  if (!replay) {
+    return NextResponse.json({ error: 'Repository not found' }, { status: 404 });
+  }
 
   // Create a new version of the replay with the edit
   await prisma.replayVersion.create({

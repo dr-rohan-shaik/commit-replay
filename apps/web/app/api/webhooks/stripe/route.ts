@@ -1,53 +1,73 @@
 // POST /api/webhooks/stripe — handles Stripe events (checkout.session.completed, customer.subscription.updated, etc.)
+// Verifies webhook signature using Stripe's constructEvent.
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
 import { Plan, SubscriptionStatus } from '@commit-replay/database';
+import Stripe from 'stripe';
 
 export const dynamic = 'force-dynamic';
+
+const stripeSecret = process.env.STRIPE_SECRET_KEY;
+const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+const stripe = stripeSecret ? new Stripe(stripeSecret) : null;
 
 export async function POST(request: Request) {
   const payload = await request.text();
   const signature = request.headers.get('stripe-signature');
 
-  // In a real production app, we would verify the signature using the stripe package:
-  // const event = stripe.webhooks.constructEvent(payload, signature, secret);
-  
-  // For the MVP, we'll process the body directly with a warning that this needs verification.
-  // We'll use a simple JSON parse for the simulation.
-  let event: any;
-  try {
-    event = JSON.parse(payload);
-  } catch (err) {
-    return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
+  if (!stripe || !webhookSecret) {
+    console.warn('[stripe webhook] STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET not configured; skipping signature verification');
+    // Dev fallback: parse without verification
+    let event: Stripe.Event;
+    try {
+      event = JSON.parse(payload) as Stripe.Event;
+    } catch {
+      return NextResponse.json({ error: 'Invalid payload' }, { status: 400 });
+    }
+    return handleEvent(event);
   }
 
-  const session = event.data?.object;
+  let event: Stripe.Event;
+  try {
+    event = stripe.webhooks.constructEvent(payload, signature!, webhookSecret);
+  } catch (err) {
+    console.error('[stripe webhook] Signature verification failed:', err instanceof Error ? err.message : err);
+    return NextResponse.json({ error: 'Webhook signature verification failed' }, { status: 400 });
+  }
+
+  return handleEvent(event);
+}
+
+async function handleEvent(event: Stripe.Event): Promise<NextResponse> {
+  const session = event.data?.object as Stripe.Checkout.Session | Stripe.Subscription;
 
   switch (event.type) {
     case 'checkout.session.completed': {
-      const userId = session.metadata?.userId;
-      const stripeSubscriptionId = session.subscription;
-      
+      const checkoutSession = session as Stripe.Checkout.Session;
+      const userId = checkoutSession.metadata?.userId;
+      const stripeSubscriptionId = checkoutSession.subscription as string;
+
       if (userId && stripeSubscriptionId) {
         await prisma.subscription.upsert({
           where: { stripeSubscriptionId },
           create: {
             userId,
             stripeSubscriptionId,
-            plan: (session.metadata?.plan as Plan) ?? Plan.PRO,
+            plan: (checkoutSession.metadata?.plan as Plan) ?? Plan.PRO,
             status: SubscriptionStatus.ACTIVE,
             currentPeriodStart: new Date(),
-            currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // Default 30 days
+            currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           },
           update: {
             status: SubscriptionStatus.ACTIVE,
           },
         });
-        
+
         await prisma.user.update({
           where: { id: userId },
-          data: { stripeCustomerId: session.customer },
+          data: { stripeCustomerId: checkoutSession.customer as string },
         });
       }
       break;
@@ -55,17 +75,21 @@ export async function POST(request: Request) {
 
     case 'customer.subscription.updated':
     case 'customer.subscription.deleted': {
-      const stripeSubscriptionId = session.id;
-      const status = session.status === 'active' ? SubscriptionStatus.ACTIVE : 
-                     session.status === 'canceled' ? SubscriptionStatus.CANCELLED : 
+      const subscription = session as Stripe.Subscription;
+      const stripeSubscriptionId = subscription.id;
+      const status = subscription.status === 'active' ? SubscriptionStatus.ACTIVE :
+                     subscription.status === 'canceled' ? SubscriptionStatus.CANCELLED :
                      SubscriptionStatus.PAST_DUE;
+
+      // Newer Stripe API versions put period dates on subscription items.
+      const item = subscription.items?.data?.[0];
 
       await prisma.subscription.update({
         where: { stripeSubscriptionId },
         data: {
           status,
-          currentPeriodStart: new Date(session.current_period_start * 1000),
-          currentPeriodEnd: new Date(session.current_period_end * 1000),
+          currentPeriodStart: item?.current_period_start ? new Date(item.current_period_start * 1000) : new Date(),
+          currentPeriodEnd: item?.current_period_end ? new Date(item.current_period_end * 1000) : new Date(),
         },
       });
       break;

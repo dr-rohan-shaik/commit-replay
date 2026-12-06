@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --no-warnings src/index.ts",
+    "dev": "tsx watch src/index.ts",
     "build": "tsc --noEmit",
     "start": "node src/index.ts",
     "typecheck": "tsc --noEmit",
@@ -16,6 +16,7 @@
     "@commit-replay/git": "workspace:*",
     "@commit-replay/database": "workspace:*",
     "@commit-replay/analysis": "workspace:*",
+    "@commit-replay/ai": "workspace:*",
     "ioredis": "^5.4.1"
   },
   "devDependencies": {

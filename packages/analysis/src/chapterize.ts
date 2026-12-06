@@ -15,7 +15,7 @@
 // scopes and changed-file paths.
 
 import type { GitCommit } from '@commit-replay/git';
-import { dominantTopic, dominantType, humanize, parseConventionalSubject } from './topics';
+import { dominantTopic, dominantType, humanize, parseConventionalSubject } from './topics.js';
 
 export interface ChapterOptions {
   /** Hours between commits that force a new chapter. Default 48. */

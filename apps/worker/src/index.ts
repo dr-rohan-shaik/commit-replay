@@ -7,7 +7,7 @@
 import Redis from 'ioredis';
 import { loadEnv } from '@commit-replay/config';
 import { QueueKeys } from '@commit-replay/shared';
-import { createQueue } from './queue.ts';
+import { createQueue, type QueueHandle } from './queue.ts';
 import { runIndexJob } from './pipeline.ts';
 
 const env = loadEnv();
@@ -48,7 +48,7 @@ async function main(): Promise<void> {
     if (!payload) continue;
 
     const label = `repo ${payload.repositoryId} (job ${payload.jobId})`;
-    console.log(`[worker] ▶ indexing ${label} via ${payload.source.kind}`);
+    console.log(`[worker] ▶ indexing ${label} via ${payload.source.kind} (attempt ${payload.attempt ?? 1})`);
     const started = Date.now();
     try {
       const result = await runIndexJob(payload, queue);
@@ -56,10 +56,10 @@ async function main(): Promise<void> {
         `[worker] ✔ ${label}: ${result.commits} commits → ${result.chapters} chapters, ` +
           `${result.branches} branches, ${result.tags} tags in ${Date.now() - started}ms`,
       );
+      await queue.ack(payload).catch(() => {});
     } catch (err) {
       console.error(`[worker] ✖ ${label} failed:`, err instanceof Error ? err.message : err);
-    } finally {
-      await queue.ack(payload).catch(() => {});
+      await queue.requeue(payload).catch(() => {});
     }
   }
 

@@ -4,13 +4,16 @@ import { prisma } from '@commit-replay/database';
 import { IndexForm } from './index-form';
 import { UserNav } from './user-nav';
 import { GithubRepoSelector } from './github-repo-selector';
-import { getCurrentUser, getGithubConfig } from '@/lib/auth';
+import { getGithubConfig } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
-async function recentRepos() {
+async function recentRepos(organizationId: string | null) {
+  if (!organizationId) return []; // Anonymous visitors see no workspace data
   try {
     return await prisma.repository.findMany({
+      where: { organizationId },
       orderBy: { createdAt: 'desc' },
       take: 6,
       select: { id: true, owner: true, name: true, indexedAt: true, defaultBranch: true },
@@ -33,13 +36,11 @@ function formatWhen(date: Date | null): string {
 
 export default async function Home(props: { searchParams: Promise<{ auth_error?: string }> }) {
   const { auth_error } = await props.searchParams;
-  const repos = await recentRepos();
 
   const reqHeaders = await headers();
-  const cookieHeader = reqHeaders.get('cookie') ?? '';
-  const sessionId = cookieHeader.match(/cr_session=([^;]+)/)?.[1];
-  const user = await getCurrentUser(sessionId);
+  const user = await getCurrentUser(reqHeaders);
   const githubConfig = getGithubConfig();
+  const repos = await recentRepos(user?.organizationId ?? null);
 
   return (
     <main className="flex min-h-screen flex-col items-center px-6 py-10">

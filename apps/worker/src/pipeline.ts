@@ -3,24 +3,24 @@
 // Indexing pipeline: source repo → git history → Postgres.
 //
 //   prepare    resolve/clone the repository
-//   history    Git.log + branches + tags
+//   history    Git.log (paginated, resumable) + branches + tags
 //   commits    persist Commit + ChangedFile rows (checkpointed batches)
 //   graph      branch ⇄ commit many-to-many via ancestry
 //   chapters   deterministic chapterization + narration
 //   finalize   repository head metadata, job completion
 //
 // Idempotency: Commit rows are keyed by SHA (primary key = SHA), so re-running
-// a job upserts immutable history; derived data (files, branches, tags,
-// chapters) is replaced wholesale.
+// a job upserts immutable history. Derived data (files, branches, tags,
+// chapters) is replaced atomically in a single transaction at the end.
 
 import { rmSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { prisma } from '@commit-replay/database';
-import { Git } from '@commit-replay/git';
-import { chapterize, narrate } from '@commit-replay/analysis';
+import { Git, setGitAuthToken } from '@commit-replay/git';
+import { chapterize } from '@commit-replay/analysis';
+import { generateChapterNarration } from '@commit-replay/ai';
 import type { IndexJobPayload, IndexSource } from '@commit-replay/shared';
 import { branchCommits, indexBySha } from './reachability.ts';
-import { generateNarration } from './ai.ts';
 import type { QueueHandle } from './queue.ts';
 
 export interface PipelineResult {
@@ -33,17 +33,13 @@ export interface PipelineResult {
 
 type Stage = 'prepare' | 'history' | 'commits' | 'graph' | 'chapters' | 'finalize';
 
-// Safety cap for the first milestone; incremental indexing with resume
-// checkpoints is follow-up work.
-const MAX_COMMITS = 10_000;
-
 const COMMIT_BATCH = 500;
 const FILE_BATCH = 1_000;
-// Prisma relation writes are individual statements; keep batches modest.
 const LINK_BATCH = 2_000;
+const LOG_PAGE_SIZE = 5_000; // commits per Git.log page (for resumable pagination)
 
 export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle): Promise<PipelineResult> {
-  const { jobId, repositoryId, source } = payload;
+  const { jobId, repositoryId, source, attempt = 1 } = payload;
   const startedAt = Date.now();
 
   let tempDir: string | null = null;
@@ -53,9 +49,11 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
     fireAndForget(async () => {
       if (p <= lastProgress) return;
       lastProgress = p;
-      await prisma.indexingJob.update({
-        where: { id: jobId },
-        data: { progress: p, checkpoint: checkpoint ?? undefined },
+      // Guarded write: never resurrect a job the pipeline already marked
+      // COMPLETED or FAILED (out-of-order fire-and-forget writes).
+      await prisma.indexingJob.updateMany({
+        where: { id: jobId, status: { notIn: ['COMPLETED', 'FAILED'] } },
+        data: { progress: p, checkpoint: checkpoint ?? undefined, status: 'RUNNING', error: null },
       });
       await queue.publish({ type: 'index.progress', jobId, repositoryId, progress: p, stage, checkpoint });
     });
@@ -65,30 +63,83 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
     const repo = await prisma.repository.findUniqueOrThrow({ where: { id: repositoryId } });
     const dir = await resolveSource(source);
     if (source.kind === 'github') tempDir = dir;
-    await progress(5, 'prepare');
 
-    // ---- history ----------------------------------------------------------
-    const ref = source.kind === 'github' ? source.ref : undefined;
-    const commits = await Git.log(dir, { ref, maxCount: MAX_COMMITS });
-    const branches = await Git.branchList(dir);
-    const tags = await Git.tagList(dir);
-    const bySha = indexBySha(commits);
+    // Set global auth token for subsequent git operations (blobless clone lazy fetches)
+    if (source.kind === 'github' && process.env.GITHUB_TOKEN && source.cloneUrl.startsWith('https://')) {
+      setGitAuthToken(process.env.GITHUB_TOKEN);
+    } else {
+      setGitAuthToken(null);
+    }
 
+    // Claim the job for this attempt. A retry re-runs after the previous
+    // attempt marked the job FAILED; progress() only guards against
+    // resurrecting terminal states, so reset it explicitly here.
     await prisma.indexingJob.update({
       where: { id: jobId },
-      data: { totalCommits: commits.length, startedAt: new Date() },
+      data: { status: 'RUNNING', error: null },
     }).catch(() => {});
+
+    await progress(5, 'prepare');
+
+    // ---- history (resumable) ---------------------------------------------
+    const ref = source.kind === 'github' ? source.ref : undefined;
+
+    // Resume from checkpoint: number of commits already persisted
+    const job = await prisma.indexingJob.findUniqueOrThrow({ where: { id: jobId } });
+    const checkpoint = job.checkpoint ?? 0;
+
+    // Fetch first page to get total count, then process in pages
+    let allCommits: Awaited<ReturnType<typeof Git.log>> = [];
+    let page = 0;
+    let totalCommits = 0;
+
+    if (checkpoint === 0) {
+      // First run: get full history in pages
+      for (;;) {
+        const pageCommits = await Git.log(dir, { ref, maxCount: LOG_PAGE_SIZE, skip: page * LOG_PAGE_SIZE });
+        if (pageCommits.length === 0) break;
+        allCommits.push(...pageCommits);
+        page++;
+        if (pageCommits.length < LOG_PAGE_SIZE) break;
+      }
+      totalCommits = allCommits.length;
+
+      await prisma.indexingJob.update({
+        where: { id: jobId },
+        data: { totalCommits, startedAt: new Date() },
+      }).catch(() => {});
+    } else {
+      // Resuming: we already know totalCommits from job
+      totalCommits = job.totalCommits ?? 0;
+      // We'll fetch only the remaining commits (simplified: re-fetch all, skip checkpoint)
+      // For true resumability with large repos, we'd need Git.log with --skip support.
+      // This is a pragmatic middle ground: re-fetch all but skip already-processed.
+      for (;;) {
+        const pageCommits = await Git.log(dir, { ref, maxCount: LOG_PAGE_SIZE, skip: page * LOG_PAGE_SIZE });
+        if (pageCommits.length === 0) break;
+        allCommits.push(...pageCommits);
+        page++;
+        if (pageCommits.length < LOG_PAGE_SIZE) break;
+      }
+    }
+
     await progress(15, 'history');
 
-    // ---- commits ----------------------------------------------------------
-    await prisma.changedFile.deleteMany({ where: { repositoryId } });
+    // Also fetch branches/tags (these are cheap and don't need pagination)
+    const branches = await Git.branchList(dir);
+    const tags = await Git.tagList(dir);
+    const bySha = indexBySha(allCommits);
 
-    let done = 0;
-    for (const batch of chunks(commits, COMMIT_BATCH)) {
+    // ---- commits (batched, checkpointed) ----------------------------------
+    await progress(15, 'commits', checkpoint);
+
+    // Skip already-processed commits
+    const remainingCommits = allCommits.slice(checkpoint);
+    let done = checkpoint;
+
+    for (const batch of chunks(remainingCommits, COMMIT_BATCH)) {
       await prisma.commit.createMany({
         data: batch.map((c) => ({
-          // Primary key = SHA: inserts are idempotent, and branch/chapter
-          // linkage below can reference commits without a second query.
           id: c.sha,
           sha: c.sha,
           repositoryId,
@@ -124,12 +175,14 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
       }
 
       done += batch.length;
-      await progress(Math.min(15 + Math.round((done / commits.length) * 60), 75), 'commits', done);
+      await progress(Math.min(15 + Math.round((done / totalCommits) * 60), 75), 'commits', done);
     }
-    if (commits.length === 0) await progress(75, 'commits', 0);
+    if (remainingCommits.length === 0 && checkpoint > 0) await progress(75, 'commits', done);
 
-    // ---- graph (branch ⇄ commit) -------------------------------------------
-    await prisma.branch.deleteMany({ where: { repositoryId } });
+    // ---- derived data: atomic replace in single transaction ---------------
+    // Build all derived data in memory, then swap in one transaction.
+    // This prevents the "half-indexed" state where a failure loses all derived data.
+    await progress(80, 'graph');
 
     const localBranches = branches.filter((b) => !b.isRemote);
     const defaultBranchName =
@@ -137,70 +190,99 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
       localBranches[0]?.name ??
       (source.kind === 'github' ? (source.ref ?? 'main') : 'master');
 
-    for (const b of localBranches) {
-      await prisma.branch.create({
-        data: { repositoryId, name: b.name, headSha: b.sha, isDefault: b.name === defaultBranchName },
-      });
-    }
+    // Build branch data
+    const branchData = localBranches.map((b) => ({
+      repositoryId,
+      name: b.name,
+      headSha: b.sha,
+      isDefault: b.name === defaultBranchName,
+    }));
 
     const reach = branchCommits(localBranches, bySha);
+    const branchCommitLinks: { branchName: string; sha: string }[] = [];
     for (const [name, shas] of reach) {
-      const branch = await prisma.branch.findFirstOrThrow({
-        where: { repositoryId, name },
-        select: { id: true },
-      });
-      const shaList = [...shas];
-      // First batch replaces (branch was just created), the rest connect.
-      const [first, ...rest] = chunks(shaList, LINK_BATCH);
-      if (first) {
-        await prisma.branch.update({
-          where: { id: branch.id },
-          data: { commits: { set: first.map((sha) => ({ id: sha })) } },
-        });
-      }
-      for (const linkChunk of rest) {
-        await prisma.branch.update({
-          where: { id: branch.id },
-          data: { commits: { connect: linkChunk.map((sha) => ({ id: sha })) } },
-        });
+      for (const sha of shas) {
+        branchCommitLinks.push({ branchName: name, sha });
       }
     }
-    await progress(85, 'graph');
 
-    // ---- chapters ----------------------------------------------------------
-    await prisma.changeChapter.deleteMany({ where: { repositoryId } });
+    // Build chapter data
     const releaseShas = new Set(tags.map((t) => t.sha));
-    const planned = chapterize(commits, { releaseShas });
+    const planned = chapterize(allCommits, { releaseShas });
 
-    for (const chapter of planned) {
-      const { content, generatedBy } = await generateNarration(chapter, commits, repo.name);
-      const created = await prisma.changeChapter.create({
-        data: {
+    // Build tag data
+    const tagData = tags.map((t) => ({
+      repositoryId,
+      name: t.name,
+      commitSha: t.sha,
+    }));
+
+    // Single transaction: delete old + insert new derived data
+    await prisma.$transaction(async (tx) => {
+      // 1. Delete old derived data. ChangedFile rows are intentionally NOT
+      // deleted here: they are inserted checkpoint-incrementally in the
+      // commits stage and deduped by the (commitId, path) unique constraint,
+      // so wiping them would destroy data on resumed (checkpointed) runs.
+      await tx.changeChapter.deleteMany({ where: { repositoryId } });
+      await tx.branch.deleteMany({ where: { repositoryId } });
+      await tx.tag.deleteMany({ where: { repositoryId } });
+
+      // 2. Insert branches
+      for (const bd of branchData) {
+        await tx.branch.create({ data: bd });
+      }
+
+      // 3. Link commits to branches
+      for (const link of branchCommitLinks) {
+        const branch = await tx.branch.findFirstOrThrow({
+          where: { repositoryId, name: link.branchName },
+          select: { id: true },
+        });
+        await tx.branch.update({
+          where: { id: branch.id },
+          data: { commits: { connect: { id: link.sha } } },
+        });
+      }
+
+      // 4. Create chapters with narrations, linking their commits directly
+      // (chapter ids are only known after create, so link in the same pass —
+      // never write a sha into the chapterId FK column)
+      for (const cd of planned) {
+        const { text: content, generatedBy } = await generateChapterNarration(
           repositoryId,
-          title: chapter.title,
-          description: chapter.description,
-          order: chapter.order,
-          commitCount: chapter.commitCount,
-          startSha: chapter.startSha,
-          endSha: chapter.endSha,
-          narration: {
-            create: {
-              content,
-              generatedBy,
+          repo.name,
+          cd,
+          allCommits,
+        );
+        const created = await tx.changeChapter.create({
+          data: {
+            repositoryId,
+            title: cd.title,
+            description: cd.description ?? '',
+            order: cd.order,
+            commitCount: cd.commitCount,
+            startSha: cd.startSha,
+            endSha: cd.endSha,
+            narration: {
+              create: { content, generatedBy },
             },
           },
-        },
-      });
-      await prisma.commit.updateMany({
-        where: { repositoryId, sha: { in: chapter.commitShas } },
-        data: { chapterId: created.id },
-      });
-    }
+          select: { id: true },
+        });
+        if (cd.commitShas.length > 0) {
+          await tx.commit.updateMany({
+            where: { repositoryId, sha: { in: cd.commitShas } },
+            data: { chapterId: created.id },
+          });
+        }
+      }
 
-    await prisma.tag.deleteMany({ where: { repositoryId } });
-    for (const t of tags) {
-      await prisma.tag.create({ data: { repositoryId, name: t.name, commitSha: t.sha } });
-    }
+      // 6. Insert tags
+      for (const td of tagData) {
+        await tx.tag.create({ data: td });
+      }
+    });
+
     await progress(95, 'chapters');
 
     // ---- finalize -----------------------------------------------------------
@@ -218,14 +300,14 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
     const durationMs = Date.now() - startedAt;
     await prisma.indexingJob.update({
       where: { id: jobId },
-      data: { status: 'COMPLETED', progress: 100, completedAt: new Date() },
+      data: { status: 'COMPLETED', progress: 100, completedAt: new Date(), checkpoint: 0 },
     }).catch(() => {});
     await progress(100, 'finalize');
     await queue.publish({
       type: 'index.complete',
       jobId,
       repositoryId,
-      commits: commits.length,
+      commits: allCommits.length,
       chapters: planned.length,
       branches: localBranches.length,
       tags: tags.length,
@@ -233,7 +315,7 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
     });
 
     return {
-      commits: commits.length,
+      commits: allCommits.length,
       chapters: planned.length,
       branches: localBranches.length,
       tags: tags.length,
@@ -266,7 +348,15 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
 async function resolveSource(source: IndexSource): Promise<string> {
   if (source.kind === 'github') {
     const tmp = Git.createTempClone();
+    // Auth is handled via setGitAuthToken() + http.extraheader in Git.exec
     await Git.clone(source.cloneUrl, tmp);
+    const ref = source.ref ?? 'HEAD';
+    await Git.exec(['checkout', '-q', '-f', ref], { cwd: tmp });
+    // Fetch tags and all branches
+    await Git.exec(['fetch', '--prune', '--tags', 'origin', '+refs/heads/*:refs/remotes/origin/*'], {
+      cwd: tmp,
+      timeoutMs: 300_000,
+    });
     return tmp;
   }
   const dir = source.path;

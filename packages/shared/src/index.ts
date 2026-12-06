@@ -39,6 +39,10 @@ export interface IndexJobPayload {
   /** Repository.id the results belong to. */
   repositoryId: string;
   source: IndexSource;
+  /** Attempt number (1-based). Incremented on each retry. */
+  attempt: number;
+  /** Optional idempotency key to prevent duplicate enqueueing. */
+  idempotencyKey?: string;
 }
 
 export interface IndexProgressEvent {

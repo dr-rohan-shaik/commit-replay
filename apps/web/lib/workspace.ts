@@ -57,18 +57,57 @@ export async function getDemoWorkspace(): Promise<DemoWorkspace> {
       select: { id: true, ownerId: true },
     });
     if (existingOrg) {
+      await ensureDemoMembership(user.id, existingOrg.id);
+      await ensureDemoSubscription(user.id);
       return { userId: user.id, organizationId: existingOrg.id };
     }
 
     const org = await prisma.organization.create({
-      data: { name: 'Demo Workspace', slug: DEMO_ORG_SLUG, ownerId: user.id },
+      data: {
+        name: 'Demo Workspace',
+        slug: DEMO_ORG_SLUG,
+        ownerId: user.id,
+        members: { create: { userId: user.id, role: 'OWNER' } },
+      },
       select: { id: true },
     });
+    await ensureDemoSubscription(user.id);
     return { userId: user.id, organizationId: org.id };
   } catch (err) {
     console.error('[demo workspace] DB init failed, returning fallback:', err instanceof Error ? err.message : err);
     return { userId: FALLBACK_USER_ID, organizationId: FALLBACK_ORG_ID };
   }
+}
+
+/** Ensure the demo user holds a membership in the demo organization. */
+async function ensureDemoMembership(userId: string, organizationId: string): Promise<void> {
+  await prisma.organizationMember.upsert({
+    where: { organizationId_userId: { organizationId, userId } },
+    create: { userId, organizationId, role: 'OWNER' },
+    update: {},
+    select: { id: true },
+  });
+}
+
+/**
+ * Demo workspace ships with an active PRO subscription so quota enforcement
+ * doesn't break the demo experience. Sentinel subscription id keeps it unique.
+ */
+async function ensureDemoSubscription(userId: string): Promise<void> {
+  const now = new Date();
+  await prisma.subscription.upsert({
+    where: { stripeSubscriptionId: 'demo_pro_subscription' },
+    create: {
+      userId,
+      stripeSubscriptionId: 'demo_pro_subscription',
+      plan: 'PRO',
+      status: 'ACTIVE',
+      currentPeriodStart: now,
+      currentPeriodEnd: new Date(now.getTime() + 100 * 365 * 24 * 60 * 60 * 1000),
+    },
+    update: {},
+    select: { id: true },
+  });
 }
 
 /**
@@ -132,8 +171,14 @@ export function monorepoRoot(): string {
 /**
  * Resolve a user-supplied local path (absolute, or relative to the monorepo
  * root) and require it to be a git repository. Throws on invalid input.
+ * 
+ * Security: Only allowed when ALLOW_LOCAL_INDEXING=true (env gate).
+ * Prevents arbitrary filesystem access / data exfiltration via git history.
  */
 export function resolveLocalGitPath(input: string): string {
+  if (process.env.ALLOW_LOCAL_INDEXING !== 'true') {
+    throw new Error('Local path indexing is disabled. Set ALLOW_LOCAL_INDEXING=true to enable.');
+  }
   const trimmed = input.trim();
   if (!trimmed) throw new Error('path is required');
   const abs = isAbsolute(trimmed) ? trimmed : resolve(monorepoRoot(), trimmed);

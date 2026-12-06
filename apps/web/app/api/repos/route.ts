@@ -10,10 +10,11 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@commit-replay/database';
 import { QueueKeys, type IndexJobPayload } from '@commit-replay/shared';
-import { audit, getDemoWorkspace, parseGithubRef, resolveLocalGitPath, syntheticGithubId } from '@/lib/workspace';
+import { audit, parseGithubRef, resolveLocalGitPath, syntheticGithubId } from '@/lib/workspace';
 import { redis } from '@/lib/redis';
 import { canIndexMoreRepos, recordUsage } from '@/lib/billing';
 import { UsageType } from '@commit-replay/database';
+import { getCurrentUser, requireRepoAccessByName } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,42 +71,35 @@ export async function POST(request: Request) {
     ref = branch;
   }
 
-  // Bounded-resource rule: never queue two live jobs for the same repository.
-  const workspace = await getDemoWorkspace();
-  const sessionCookie = request.headers.get('cookie')?.match(/cr_session=([^;]+)/)?.[1];
-  let userId = workspace.userId;
-  let organizationId = workspace.organizationId;
-
-  if (sessionCookie) {
-    const session = await prisma.session.findUnique({
-      where: { id: sessionCookie },
-      include: {
-        user: {
-          include: {
-            memberships: { take: 1, select: { organizationId: true } },
-          },
-        },
-      },
-    });
-    if (session && session.expires > new Date()) {
-      userId = session.user.id;
-      if (session.user.memberships[0]) {
-        organizationId = session.user.memberships[0].organizationId;
-      }
-    }
+  // Authenticate and authorize
+  const user = await getCurrentUser(request.headers);
+  if (!user) {
+    return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   }
+  if (!user.organizationId) {
+    return NextResponse.json({ error: 'No workspace membership' }, { status: 403 });
+  }
+
   // Billing check: ensure user has quota
-  const canIndex = await canIndexMoreRepos(userId);
+  const canIndex = await canIndexMoreRepos(user.id);
   if (!canIndex) {
     return NextResponse.json({ error: 'Upgrade plan to index more repositories' }, { status: 403 });
   }
 
+  // Check if repo already exists and user has access
   const existing = await prisma.repository.findUnique({
     where: { owner_name: { owner, name } },
-    select: { id: true },
+    select: { id: true, organizationId: true },
   });
 
   if (existing) {
+    // Verify user has access to this repository
+    try {
+      await requireRepoAccessByName(owner, name, user);
+    } catch {
+      return NextResponse.json({ error: 'Forbidden: repository belongs to a different organization' }, { status: 403 });
+    }
+
     const live = await prisma.indexingJob.findFirst({
       where: { repositoryId: existing.id, status: { in: ['PENDING', 'RUNNING'] } },
       orderBy: { createdAt: 'desc' },
@@ -122,7 +116,7 @@ export async function POST(request: Request) {
       githubId: syntheticGithubId(owner, name),
       name,
       owner,
-      organizationId,
+      organizationId: user.organizationId,
       // Remember local sources so "retry"/"re-index" works after page reloads.
       ...(local ? { clonePath: local } : {}),
     },
@@ -131,23 +125,44 @@ export async function POST(request: Request) {
   });
 
   const job = await prisma.indexingJob.create({
-    data: { userId, repositoryId: repository.id, status: 'PENDING' },
+    data: { userId: user.id, repositoryId: repository.id, status: 'PENDING' },
     select: { id: true },
   });
+
+  // Idempotency key: userId + owner/name + ref (so same user re-submitting same repo gets same job)
+  const idempotencyKey = `idx:${user.id}:${owner}:${name}:${ref ?? 'default'}`;
 
   const payload: IndexJobPayload = {
     jobId: job.id,
     repositoryId: repository.id,
     source: cloneUrl ? { kind: 'github', cloneUrl, ref } : { kind: 'local', path: local! },
+    attempt: 1,
+    idempotencyKey,
   };
-  await redis().lpush(QueueKeys.indexJobs, JSON.stringify(payload));
+
+  // Idempotency check in Redis before enqueueing
+  const redisClient = redis();
+  const added = await redisClient.sadd('cr:idempotency:index', idempotencyKey);
+  if (added === 0) {
+    // Job already enqueued for this user/repo/ref - find and return existing
+    const existingJob = await prisma.indexingJob.findFirst({
+      where: { repositoryId: repository.id, status: { in: ['PENDING', 'RUNNING'] } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, status: true },
+    });
+    if (existingJob) {
+      return NextResponse.json({ repositoryId: repository.id, jobId: existingJob.id, reused: true });
+    }
+  }
+
+  await redisClient.lpush(QueueKeys.indexJobs, JSON.stringify(payload));
 
   // Record usage
-  await recordUsage(userId, UsageType.REPO_INDEXED);
+  await recordUsage(user.id, UsageType.REPO_INDEXED);
 
   await audit({
-    userId,
-    organizationId,
+    userId: user.id,
+    organizationId: user.organizationId ?? undefined,
     action: 'repository.index_requested',
     resourceType: 'Repository',
     resourceId: repository.id,

@@ -2,6 +2,7 @@
 
 import { NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
+import { decryptOrPlaintext } from '@/lib/crypto';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,9 +54,11 @@ export async function GET(request: Request) {
   }
 
   try {
+    // Tokens are encrypted at rest; decryptOrPlaintext handles legacy plaintext rows.
+    const token = decryptOrPlaintext(account.access_token);
     const res = await fetch('https://api.github.com/user/repos?sort=updated&per_page=30&affiliation=owner,collaborator', {
       headers: {
-        authorization: `Bearer ${account.access_token}`,
+        authorization: `Bearer ${token}`,
         accept: 'application/vnd.github+json',
         'user-agent': 'CommitReplay-Web',
       },

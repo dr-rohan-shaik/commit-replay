@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@commit-replay/ai": "workspace:*",
     "@commit-replay/analysis": "workspace:*",
     "@commit-replay/config": "workspace:*",
     "@commit-replay/database": "workspace:*",
@@ -21,12 +22,12 @@
     "pg-cloudflare": "^1.1.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "stripe": "^23.2.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
-    "@eslint/js": "^9.30.0",
     "@eslint/eslintrc": "^3.3.7",
-    "typescript-eslint": "^8.33.0",
+    "@eslint/js": "^9.30.0",
     "@tailwindcss/postcss": "^4.1.14",
     "@types/node": "^22.10.0",
     "@types/react": "^19.2.0",
@@ -34,6 +35,7 @@
     "eslint": "^9.30.0",
     "eslint-config-next": "15.5.29",
     "tailwindcss": "^4.1.14",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.33.0"
   }
 }

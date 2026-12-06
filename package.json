@@ -12,6 +12,7 @@
     "fixtures": "node scripts/make-fixture.mjs",
     "build": "turbo run build",
     "dev": "turbo run dev",
+    "dev:all": "node scripts/dev-all.mjs",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test"

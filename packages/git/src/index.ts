@@ -59,6 +59,22 @@ const GIT_ENV: Record<string, string> = {
   LC_ALL: 'C',
 };
 
+/** Global auth token for git operations (set by worker for blobless clone lazy fetches). */
+let _gitAuthToken: string | null = null;
+
+export function setGitAuthToken(token: string | null): void {
+  _gitAuthToken = token;
+}
+
+function buildExecArgs(args: string[]): string[] {
+  const clean = args.filter((a): a is string => typeof a === 'string' && a.length > 0);
+  if (_gitAuthToken && !clean.some((a) => a === '-c' && clean[clean.indexOf(a) + 1]?.startsWith('http.extraheader'))) {
+    // Inject auth header for all commands when token is set
+    return ['-c', `http.extraheader=Authorization: Bearer ${_gitAuthToken}`, ...clean];
+  }
+  return clean;
+}
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 // 256 MiB of stdout is far beyond any sane log/diff; guards against pathological repos.
 const MAX_BUFFER = 256 * 1024 * 1024;
@@ -69,7 +85,14 @@ export class GitError extends Error {
   readonly stderr: string;
 
   constructor(message: string, args: string[], exitCode: number | undefined, stderr: string) {
-    super(`git ${args.join(' ')} failed (exit ${exitCode ?? '?'}): ${stderr.slice(0, 2000)}`);
+    // Prefer stderr; when the process died without output (timeout, spawn
+    // failure) fall back to the cause so failures are never opaque.
+    const detail = stderr.trim();
+    super(
+      `git ${args.join(' ')} failed (exit ${exitCode ?? '?'})${
+        detail ? `: ${detail.slice(0, 2000)}` : message ? `: ${message}` : ''
+      }`,
+    );
     this.name = 'GitError';
     this.args = args;
     this.exitCode = exitCode;
@@ -88,7 +111,7 @@ export const Git = {
     args: string[],
     opts: { cwd?: string; timeoutMs?: number } = {},
   ): Promise<string> {
-    const clean = args.filter((a): a is string => typeof a === 'string' && a.length > 0);
+    const clean = buildExecArgs(args);
     try {
       const res = await execa('git', clean, {
         cwd: opts.cwd,
@@ -98,8 +121,15 @@ export const Git = {
       } satisfies ExecaOptions);
       return res.stdout;
     } catch (err) {
-      const e = err as { message?: string; exitCode?: number; stderr?: string; shortMessage?: string };
-      throw new GitError(e.shortMessage ?? e.message ?? 'git failed', clean, e.exitCode, e.stderr ?? '');
+      const e = err as {
+        message?: string;
+        shortMessage?: string;
+        exitCode?: number;
+        stderr?: string;
+        timedOut?: boolean;
+      };
+      const cause = e.timedOut ? `timed out` : (e.shortMessage ?? e.message ?? 'git failed');
+      throw new GitError(cause, clean, e.exitCode, e.stderr ?? '');
     }
   },
 
@@ -136,7 +166,7 @@ export const Git = {
    * Full commit history with per-commit file stats (numstat, rename-aware).
    * Traverses the whole graph reachable from `ref` by default.
    */
-  async log(dir: string, opts: { ref?: string; maxCount?: number } = {}): Promise<GitCommit[]> {
+  async log(dir: string, opts: { ref?: string; maxCount?: number; skip?: number } = {}): Promise<GitCommit[]> {
     const args = [
       'log',
       `--pretty=format:%x1e%H%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%P`,
@@ -146,9 +176,12 @@ export const Git = {
       '--encoding=UTF-8',
     ];
     if (opts.maxCount) args.push(`-n`, String(opts.maxCount));
+    if (opts.skip) args.push(`--skip`, String(opts.skip));
     args.push(opts.ref ?? '--all');
 
-    const raw = await Git.exec(args, { cwd: dir });
+    // Heaviest command: numstat over a blobless clone lazily fetches blobs
+    // from the remote, so history-sized work needs a history-sized budget.
+    const raw = await Git.exec(args, { cwd: dir, timeoutMs: 600_000 });
     return parseLog(raw);
   },
 

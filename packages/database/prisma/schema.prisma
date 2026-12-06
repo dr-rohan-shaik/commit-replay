@@ -49,6 +49,7 @@ model Account {
   provider          String
   providerAccountId String
   refresh_token     String?
+  // Encrypted at rest via apps/web/lib/crypto.ts (AES-256-GCM)
   access_token      String?
   expires_at        Int?
   token_type        String?
@@ -115,6 +116,7 @@ model GitHubInstallation {
   id             BigInt        @id
   accountId      BigInt
   organizationId String?
+  // Encrypted at rest (AES-256-GCM) when GitHub App auth is implemented
   accessToken    String?       @unique
   refreshToken   String?
   createdAt      DateTime      @default(now())
@@ -224,7 +226,7 @@ enum IndexingStatus {
 
 model Commit {
   id             String             @id @default(cuid())
-  sha            String             @unique
+  sha            String
   repositoryId   String
   authorName     String
   authorEmail    String
@@ -248,8 +250,9 @@ model Commit {
   chapter        ChangeChapter?     @relation(fields: [chapterId], references: [id])
   annotations    ChapterAnnotation[]
 
+  @@unique([repositoryId, sha])
   @@index([repositoryId])
-  @@index([repositoryId, sha])
+  @@index([sha]) // for cross-repo lookups
   @@index([authorEmail])
   @@index([authorDate])
   @@index([chapterId])
@@ -268,6 +271,7 @@ model ChangedFile {
   commit       Commit     @relation(fields: [commitId], references: [id], onDelete: Cascade)
   repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
 
+  @@unique([commitId, path])
   @@index([commitId])
   @@index([repositoryId])
   @@index([path])
@@ -457,6 +461,10 @@ enum AnalysisType {
   COMMIT_SUMMARY
   CHAPTER_NARRATION
   ARCHITECTURE_DIAGRAM
+  PR_SUMMARY
+  RELEASE_STORY
+  FILE_EXPLANATION
+  QA_ANSWER
 }
 
 model AIConsent {
