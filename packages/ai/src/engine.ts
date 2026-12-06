@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 
 const GATEWAY_URL =
   process.env.FREELLMAPI_URL ?? 'http://127.0.0.1:31415/v1/chat/completions';
-const DEFAULT_MODEL = process.env.FREELLMAPI_MODEL ?? 'auto';
+const DEFAULT_MODEL = process.env.FREELLMAPI_MODEL ?? 'kilo-auto';
 const TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS ?? 60_000);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
