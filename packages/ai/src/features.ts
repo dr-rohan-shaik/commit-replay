@@ -21,7 +21,7 @@ import { prisma } from '@commit-replay/database';
 import type { PlannedChapter } from '@commit-replay/analysis';
 import { narrate } from '@commit-replay/analysis';
 import type { GitCommit } from '@commit-replay/git';
-import { complete, isGatewayConfigured } from './engine';
+import { complete, isGatewayConfigured } from './engine.js';
 
 export const PROMPT_VERSION = 'v1';
 
@@ -67,11 +67,16 @@ function subject(message: string): string {
 
 /** Consent gate: repositories may explicitly opt out via an AIConsent row. */
 async function isAiEnabled(repositoryId: string): Promise<boolean> {
-  const optOut = await prisma.aIConsent.findFirst({
-    where: { repositoryId, consent: false },
-    select: { id: true },
-  });
-  return !optOut;
+  try {
+    const optOut = await prisma.aIConsent.findFirst({
+      where: { repositoryId, consent: false },
+      select: { id: true },
+    });
+    return !optOut;
+  } catch (err) {
+    console.warn('[ai] consent lookup failed, falling back to deterministic:', err instanceof Error ? err.message : err);
+    return false;
+  }
 }
 
 async function readCache(
@@ -79,35 +84,44 @@ async function readCache(
   analysisType: AnalysisType,
   promptHash: string,
 ): Promise<string | null> {
-  const row = await prisma.aIAnalysis.findFirst({
-    where: { repositoryId, analysisType, promptHash },
-    orderBy: { createdAt: 'desc' },
-    select: { output: true },
-  });
-  const out = row?.output as { content?: unknown } | null;
-  return typeof out?.content === 'string' ? out.content : null;
+  try {
+    const row = await prisma.aIAnalysis.findFirst({
+      where: { repositoryId, analysisType, promptHash },
+      orderBy: { createdAt: 'desc' },
+      select: { output: true },
+    });
+    const out = row?.output as { content?: unknown } | null;
+    return typeof out?.content === 'string' ? out.content : null;
+  } catch (err) {
+    console.warn('[ai] cache read failed:', err instanceof Error ? err.message : err);
+    return null;
+  }
 }
 
 async function writeCache(
   repositoryId: string,
   analysisType: AnalysisType,
   promptHash: string,
-  prompt: string,
+  _prompt: string,
   content: string,
   model: string,
   totalTokens: number | null,
 ): Promise<void> {
-  await prisma.aIAnalysis.create({
-    data: {
-      repositoryId,
-      analysisType,
-      provider: 'freellmapi',
-      model,
-      promptHash,
-      output: { content, promptVersion: PROMPT_VERSION },
-      tokenUsage: totalTokens,
-    },
-  });
+  try {
+    await prisma.aIAnalysis.create({
+      data: {
+        repositoryId,
+        analysisType,
+        provider: 'freellmapi',
+        model,
+        promptHash,
+        output: { content, promptVersion: PROMPT_VERSION },
+        tokenUsage: totalTokens,
+      },
+    });
+  } catch (err) {
+    console.warn('[ai] cache write failed:', err instanceof Error ? err.message : err);
+  }
 }
 
 /** Run an AI feature end-to-end: consent → cache → gateway → cache → fallback. */
@@ -450,13 +464,7 @@ ${files.map((f) => `- ${f.path} (${f.touchCount} commits)`).join('\n') || '(none
 
   // Q&A is interactive: cache answers, but questions may evolve — the prompt
   // hash includes the retrieved context, so a changed corpus invalidates it.
-  const promptHash = hash(
-    PROMPT_VERSION,
-    'QA_ANSWER',
-    question,
-    String(commits.length),
-    String(files.length),
-  );
+  const promptHash = hash(PROMPT_VERSION, 'QA_ANSWER', prompt);
   const cached = await readCache(repositoryId, 'QA_ANSWER', promptHash);
   if (cached !== null) {
     return { text: cached, generatedBy: 'AI' };

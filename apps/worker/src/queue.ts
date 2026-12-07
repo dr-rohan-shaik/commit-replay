@@ -51,13 +51,22 @@ export function createQueue(redis: Redis): QueueHandle {
     async take(signal) {
       // BRPOPLPUSH with a 1s timeout so an abort signal is honored promptly.
       while (!signal.aborted) {
-        const raw = (await redis.brpoplpush(QueueKeys.indexJobs, QueueKeys.indexProcessing, 1)) as string | null;
+        let raw: string | null = null;
+        try {
+          raw = (await redis.brpoplpush(QueueKeys.indexJobs, QueueKeys.indexProcessing, 1)) as string | null;
+        } catch (err) {
+          if (signal.aborted) break;
+          console.warn('[queue] take error, backing off:', err instanceof Error ? err.message : err);
+          await new Promise((r) => setTimeout(r, 1_000));
+          continue;
+        }
         if (raw === null) continue;
         try {
           return JSON.parse(raw) as IndexJobPayload;
         } catch (err) {
           // Malformed payload: drop it rather than poison the worker.
           console.error('[queue] dropping malformed payload:', (err as Error).message);
+          await redis.lrem(QueueKeys.indexProcessing, 1, raw).catch(() => {});
         }
       }
       return null;
@@ -79,6 +88,9 @@ export function createQueue(redis: Redis): QueueHandle {
         const dlPayload = { ...payload, attempt: nextAttempt, failedAt: new Date().toISOString() };
         await redis.lpush(DEAD_LETTER_KEY, JSON.stringify(dlPayload));
         await redis.lrem(QueueKeys.indexProcessing, 1, JSON.stringify(payload));
+        if (payload.idempotencyKey) {
+          await redis.srem('cr:idempotency:index', payload.idempotencyKey).catch(() => {});
+        }
         console.error(`[queue] job ${payload.jobId} exceeded max retries (${MAX_RETRIES}), moved to dead-letter`);
         return false;
       }
@@ -115,6 +127,9 @@ export function createQueue(redis: Redis): QueueHandle {
             // Same limit as requeue(): a job that keeps crashing the worker
             // must land in the dead-letter list, not loop across restarts.
             await redis.lpush(DEAD_LETTER_KEY, JSON.stringify({ ...payload, attempt: nextAttempt, failedAt: new Date().toISOString() }));
+            if (payload.idempotencyKey) {
+              await redis.srem('cr:idempotency:index', payload.idempotencyKey).catch(() => {});
+            }
             console.error(`[queue] job ${payload.jobId} exceeded max retries (${MAX_RETRIES}) on recovery, moved to dead-letter`);
           } else {
             await redis.lpush(QueueKeys.indexJobs, JSON.stringify({ ...payload, attempt: nextAttempt }));

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Git } from '@commit-replay/git';
-import { chapterize, narrate } from '../src/index.ts';
+import { chapterize, narrate } from '../dist/index.js';
 import { resolve } from 'node:path';
 
 const fixture = resolve(import.meta.dirname, '../../../fixtures/sandbox');

@@ -80,15 +80,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'No workspace membership' }, { status: 403 });
   }
 
-  // Billing check: ensure user has quota
-  const repoLimit = await checkRepositoryLimit(user.id);
-  if (!repoLimit.allowed) {
-    return NextResponse.json(
-      { error: `Repository limit reached (${repoLimit.current}/${repoLimit.limit}). Upgrade your plan to index more.` },
-      { status: 403 }
-    );
-  }
-
   // Check if repo already exists and user has access
   const existing = await prisma.repository.findUnique({
     where: { owner_name: { owner, name } },
@@ -110,6 +101,15 @@ export async function POST(request: Request) {
     });
     if (live) {
       return NextResponse.json({ repositoryId: existing.id, jobId: live.id, reused: true });
+    }
+  } else {
+    // Billing check: ensure user has quota for a new repository
+    const repoLimit = await checkRepositoryLimit(user.id);
+    if (!repoLimit.allowed) {
+      return NextResponse.json(
+        { error: `Repository limit reached (${repoLimit.current}/${repoLimit.limit}). Upgrade your plan to index more.` },
+        { status: 403 }
+      );
     }
   }
 

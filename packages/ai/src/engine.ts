@@ -12,17 +12,22 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 
+function positiveIntEnv(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
+
 const GATEWAY_URL =
   process.env.FREELLMAPI_URL ?? 'http://127.0.0.1:31415/v1/chat/completions';
 const DEFAULT_MODEL = process.env.FREELLMAPI_MODEL ?? 'kilo-auto';
-const TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS ?? 60_000);
+const TIMEOUT_MS = positiveIntEnv(process.env.AI_TIMEOUT_MS, 60_000);
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 1_000;
 
 // Usage limit: a simple in-process token bucket per repository. The gateway
 // is free, but a runaway pipeline must not hammer it (or the upstream
 // provider pool) with unbounded parallel requests.
-const RATE_LIMIT_CALLS = Number(process.env.AI_RATE_LIMIT ?? 30);
+const RATE_LIMIT_CALLS = positiveIntEnv(process.env.AI_RATE_LIMIT, 30);
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
 const rateBuckets = new Map<string, number[]>();
@@ -109,13 +114,15 @@ export async function complete(
     return null;
   }
 
-  const model = opts.model ?? DEFAULT_MODEL;
+  const gatewayUrl = process.env.FREELLMAPI_URL ?? GATEWAY_URL;
+  const model = opts.model ?? process.env.FREELLMAPI_MODEL ?? DEFAULT_MODEL;
+  const timeoutMs = positiveIntEnv(process.env.AI_TIMEOUT_MS, TIMEOUT_MS);
 
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(GATEWAY_URL, {
+      const res = await fetch(gatewayUrl, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
