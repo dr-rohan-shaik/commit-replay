@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev:services": "node scripts/dev-services.mjs",
+    "db:push": "pnpm --filter @commit-replay/database db:push",
     "fixtures": "node scripts/make-fixture.mjs",
     "build": "turbo run build",
     "dev": "turbo run dev",
