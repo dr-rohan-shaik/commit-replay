@@ -6,10 +6,10 @@ import { loadDotEnv } from '@commit-replay/config';
 loadDotEnv();
 
 const { prisma } = await import('@commit-replay/database');
-const { runIndexJob } = await import('../src/pipeline.ts');
-const { createQueue } = await import('../src/queue.ts');
+const { runIndexJob } = await import('../dist/pipeline.js');
+const { createQueue } = await import('../dist/queue.js');
 const { QueueKeys } = await import('@commit-replay/shared');
-import type { QueueHandle } from '../src/queue.ts';
+import type { QueueHandle } from '../dist/queue.js';
 import type { IndexEvent, IndexJobPayload, IndexProgressEvent } from '@commit-replay/shared';
 import Redis from 'ioredis';
 import { resolve } from 'node:path';

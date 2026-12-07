@@ -16,6 +16,12 @@ export interface PlanLimits {
   teamMembers: number;       // 0 = individual only
 }
 
+export const PLAN_PRICES_USD: Record<Plan, number> = {
+  [Plan.FREE]: 0,
+  [Plan.PRO]: 12,
+  [Plan.MAX]: 29,
+};
+
 export const PLAN_CONFIGS: Record<Plan, PlanLimits> = {
   [Plan.FREE]: {
     maxRepos: 3,
@@ -55,7 +61,11 @@ export const PLAN_CONFIGS: Record<Plan, PlanLimits> = {
 /** Get the current active plan for a user. Defaults to FREE if no subscription exists. */
 export async function getUserPlan(userId: string): Promise<Plan> {
   const subscription = await prisma.subscription.findFirst({
-    where: { userId, status: SubscriptionStatus.ACTIVE },
+    where: {
+      userId,
+      status: { in: [SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIAL] },
+    },
+    orderBy: { createdAt: 'desc' },
     select: { plan: true },
   });
   return subscription?.plan ?? Plan.FREE;
@@ -97,7 +107,7 @@ export async function checkAIQuota(userId: string): Promise<{ allowed: boolean; 
     return { allowed: false, used: 0, limit: 0 };
   }
   const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
+  startOfDay.setUTCHours(0, 0, 0, 0);
   const used = await prisma.usageRecord.aggregate({
     where: {
       userId,

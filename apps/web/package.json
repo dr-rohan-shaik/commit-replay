@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --root ../.. apps/web/__tests__"
   },
   "dependencies": {
     "@commit-replay/ai": "workspace:*",
@@ -23,7 +24,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "stripe": "^23.2.0",
-    "zod": "^3.24.1"
+    "zod": "^3.25.39"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",
@@ -36,6 +37,7 @@
     "eslint-config-next": "15.5.29",
     "tailwindcss": "^4.1.14",
     "typescript": "^5.7.3",
-    "typescript-eslint": "^8.33.0"
+    "typescript-eslint": "^8.33.0",
+    "vitest": "^5.1.2"
   }
 }

@@ -7,8 +7,8 @@
 import Redis from 'ioredis';
 import { loadEnv } from '@commit-replay/config';
 import { QueueKeys } from '@commit-replay/shared';
-import { createQueue, type QueueHandle } from './queue';
-import { runIndexJob } from './pipeline';
+import { createQueue } from './queue.js';
+import { runIndexJob } from './pipeline.js';
 
 const env = loadEnv();
 
@@ -16,6 +16,10 @@ const redis = new Redis(env.REDIS_URL, {
   lazyConnect: false,
   maxRetriesPerRequest: null,
   retryStrategy: (times) => Math.min(times * 200, 5_000),
+});
+
+redis.on('error', (err) => {
+  console.error('[worker] redis error:', err instanceof Error ? err.message : err);
 });
 
 const queue = createQueue(redis);
@@ -56,10 +60,14 @@ async function main(): Promise<void> {
         `[worker] ✔ ${label}: ${result.commits} commits → ${result.chapters} chapters, ` +
           `${result.branches} branches, ${result.tags} tags in ${Date.now() - started}ms`,
       );
-      await queue.ack(payload).catch(() => {});
+      await queue.ack(payload).catch((err) => {
+        console.warn(`[worker] ack failed for ${label}:`, err instanceof Error ? err.message : err);
+      });
     } catch (err) {
       console.error(`[worker] ✖ ${label} failed:`, err instanceof Error ? err.message : err);
-      await queue.requeue(payload).catch(() => {});
+      await queue.requeue(payload).catch((requeueErr) => {
+        console.error(`[worker] requeue failed for ${label}:`, requeueErr instanceof Error ? requeueErr.message : requeueErr);
+      });
     }
   }
 

@@ -19,6 +19,12 @@ function mapPriceIdToPlan(priceId: string): Plan {
   return Plan.PRO; // default fallback
 }
 
+function mapMetadataPlan(plan: string | undefined): Plan {
+  if (plan === Plan.MAX) return Plan.MAX;
+  if (plan === Plan.PRO) return Plan.PRO;
+  return Plan.PRO;
+}
+
 export async function POST(request: Request) {
   const payload = await request.text();
   const signature = request.headers.get('stripe-signature');
@@ -56,7 +62,7 @@ async function handleEvent(event: Stripe.Event): Promise<NextResponse> {
       const stripeSubscriptionId = checkoutSession.subscription as string;
 
       if (userId && stripeSubscriptionId) {
-        const plan = mapPriceIdToPlan(checkoutSession.metadata?.plan ?? 'PRO');
+        const plan = mapMetadataPlan(checkoutSession.metadata?.plan);
         await prisma.subscription.upsert({
           where: { stripeSubscriptionId },
           create: {

@@ -12,7 +12,7 @@ describe('Database constraints', () => {
       WHERE tablename = 'Commit' AND indexdef LIKE '%UNIQUE%' AND indexdef LIKE '%repositoryId%' AND indexdef LIKE '%sha%'
     `;
     expect(constraints.length).toBeGreaterThan(0);
-    expect(constraints[0].indexname).toBe('Commit_repositoryId_sha_key');
+    expect(constraints[0]?.indexname).toBe('Commit_repositoryId_sha_key');
   });
 
   it('should enforce unique repositoryId_sha combinations', async () => {

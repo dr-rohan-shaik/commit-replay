@@ -86,12 +86,20 @@ Open two terminal windows:
 
 **Terminal 1 (Web & API):**
 ```bash
-pnpm --filter web dev
+pnpm --filter @commit-replay/web dev
 ```
 
 **Terminal 2 (Background Worker):**
 ```bash
-pnpm --filter worker dev
+pnpm --filter @commit-replay/worker dev
+```
+
+### 5. Build, Typecheck, Lint & Test
+```bash
+pnpm build      # Build all 8 workspace packages + Next.js app + worker
+pnpm typecheck  # Typecheck all packages
+pnpm lint       # Lint web and shared packages
+pnpm test       # Run all unit & integration test suites
 ```
 
 Visit **`http://localhost:3000`** in your browser to see the app running locally.
@@ -123,10 +131,10 @@ Visit **`http://localhost:3000`** in your browser to see the app running locally
 - Rate limited: 30 calls/min per repo, 60s timeout, 3 retries with exponential backoff
 
 ### 5. Billing & Quotas
-- **FREE**: 3 repos max, 500 AI tokens/day, no private repos
-- **PRO ($12/month)**: 25 repos max, 500 AI tokens/day, private repos enabled  
-- **MAX ($29/month)**: 200 repos max, 5000 AI tokens/day, priority queue, up to 10 team members
-- Stripe Checkout at `/api/billing/checkout` with webhook handling
+- **FREE ($0/month)**: 3 public repos max, deterministic chapterization, no AI narration, no private repos
+- **PRO ($12/month)**: 25 repos max (public + private), 500 AI analyses/day, shareable replay links, exports, API access
+- **MAX ($29/month)**: 200 repos max (public + private), 5,000 AI analyses/day, priority indexing queue, up to 10 team members
+- Stripe Checkout at `/api/billing/checkout` with webhook handling (`/api/webhooks/stripe`)
 - Billing Portal at `/api/billing/portal` for subscription management
 
 ---
@@ -159,9 +167,9 @@ Visit **`http://localhost:3000`** in your browser to see the app running locally
   - Idempotency keys (`cr:idempotency:index`)
 
 ### AI Integration
-- **Narration Engine**: `apps/worker/src/ai.ts` + `apps/web/app/api/repos/[id]/narration/regenerate/route.ts`
-- **Flexible API**: Supports any OpenAI-compatible endpoint
-- **Deterministic Fallback**: Template-based narration when API unavailable
+- **Narration & Q&A Engine**: `packages/ai/src/engine.ts` + `packages/ai/src/features.ts` + `apps/web/app/api/repos/[id]/narration/regenerate/route.ts`
+- **Flexible API**: FreeLLMAPI gateway (`kilo-auto`) plus BYOK OpenAI-compatible/Anthropic/Ollama endpoints
+- **Deterministic Fallback**: Template-based narration and FTS fallback when the AI gateway is unavailable
 - **Prompt Engineering**: Optimized prompts for clear, engaging narratives
 
 ### Security Features

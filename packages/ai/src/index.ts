@@ -13,7 +13,7 @@ export {
   allowRateLimitedCall,
   type CompletionOptions,
   type CompletionResult,
-} from './engine';
+} from './engine.js';
 
 export {
   PROMPT_VERSION,
@@ -27,4 +27,4 @@ export {
   type CommitFacts,
   type FileChangeFacts,
   type AiFeatureResult,
-} from './features';
+} from './features.js';

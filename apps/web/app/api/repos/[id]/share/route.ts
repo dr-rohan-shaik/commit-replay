@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
 import { getCurrentUser, requireRepoAccess } from '@/lib/session';
+import { checkFeatureAccess } from '@/lib/billing';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,14 @@ export async function POST(
   const user = await getCurrentUser(req.headers);
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const canShare = await checkFeatureAccess(user.id, 'shareLinks');
+  if (!canShare) {
+    return NextResponse.json(
+      { error: 'Shareable replay links require a Pro or Max plan. Upgrade to unlock sharing.' },
+      { status: 403 },
+    );
   }
 
   // Verify user has access to this repository

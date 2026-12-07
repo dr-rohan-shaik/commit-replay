@@ -1,9 +1,9 @@
 // Unit tests for chapterize/topics/narrate — fully deterministic.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { chapterize, buildTitle } from '../src/chapterize.ts';
-import { parseConventionalSubject, dominantTopic, pathTopic } from '../src/topics.ts';
-import { narrate } from '../src/narrate.ts';
+import { chapterize, buildTitle } from '../dist/chapterize.js';
+import { parseConventionalSubject, dominantTopic, pathTopic } from '../dist/topics.js';
+import { narrate } from '../dist/narrate.js';
 import type { GitCommit, ChangedFileInfo } from '@commit-replay/git';
 
 // ---- helpers ---------------------------------------------------------------

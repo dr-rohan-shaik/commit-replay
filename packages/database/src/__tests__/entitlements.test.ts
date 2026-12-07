@@ -13,7 +13,7 @@ describe('Subscription and entitlement tests', () => {
     });
     // Currently only ACTIVE subscriptions exist
     expect(subscriptions.length).toBeGreaterThan(0);
-    expect(subscriptions[0].status).toBe('ACTIVE');
+    expect(subscriptions[0]?.status).toBe('ACTIVE');
   });
 
   it('should have AI Consent model with consent field', async () => {
@@ -50,6 +50,6 @@ describe('Subscription and entitlement tests', () => {
       },
     });
     expect(repo).toBeDefined();
-    expect(repo!.indexingJobs[0].status).toBeDefined();
+    expect(repo!.indexingJobs[0]?.status).toBeDefined();
   });
 });

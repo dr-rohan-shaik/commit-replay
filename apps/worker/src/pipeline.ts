@@ -9,9 +9,10 @@
 //   chapters   deterministic chapterization + narration
 //   finalize   repository head metadata, job completion
 //
-// Idempotency: Commit rows are keyed by SHA (primary key = SHA), so re-running
-// a job upserts immutable history. Derived data (files, branches, tags,
-// chapters) is replaced atomically in a single transaction at the end.
+// Idempotency: Commit rows are uniquely keyed by (repositoryId, sha) for
+// fork safety, so re-running a job upserts immutable history without colliding
+// across forks. Derived data (branches, tags, chapters) is replaced atomically
+// in a single transaction at the end.
 
 import { rmSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,9 +21,9 @@ import { Git, setGitAuthToken } from '@commit-replay/git';
 import { chapterize } from '@commit-replay/analysis';
 import { generateChapterNarration } from '@commit-replay/ai';
 import type { IndexJobPayload, IndexSource } from '@commit-replay/shared';
-import { branchCommits, indexBySha } from './reachability';
-import type { QueueHandle } from './queue';
-import { getInstallationToken } from './lib/github-app';
+import { branchCommits, indexBySha } from './reachability.js';
+import type { QueueHandle } from './queue.js';
+import { getInstallationToken } from './lib/github-app.js';
 
 export interface PipelineResult {
   commits: number;
@@ -147,7 +148,6 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
     for (const batch of chunks(remainingCommits, COMMIT_BATCH)) {
       await prisma.commit.createMany({
         data: batch.map((c) => ({
-          id: c.sha,
           sha: c.sha,
           repositoryId,
           authorName: c.authorName,
@@ -165,9 +165,17 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
         skipDuplicates: true,
       });
 
-      const fileRows = batch.flatMap((c) =>
-        c.files.map((f) => ({
-          commitId: c.sha,
+      const persistedCommits = await prisma.commit.findMany({
+        where: { repositoryId, sha: { in: batch.map((c) => c.sha) } },
+        select: { id: true, sha: true },
+      });
+      const commitIdBySha = new Map(persistedCommits.map((c) => [c.sha, c.id]));
+
+      const fileRows = batch.flatMap((c) => {
+        const commitId = commitIdBySha.get(c.sha);
+        if (!commitId) return [];
+        return c.files.map((f) => ({
+          commitId,
           repositoryId,
           path: f.path,
           oldPath: f.oldPath ?? null,
@@ -175,14 +183,15 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
           deletions: f.deletions,
           status: toFileStatus(f.status),
           fileType: toFileType(f.type),
-        })),
-      );
+        }));
+      });
       for (const fileChunk of chunks(fileRows, FILE_BATCH)) {
         await prisma.changedFile.createMany({ data: fileChunk, skipDuplicates: true });
       }
 
       done += batch.length;
-      await progress(Math.min(15 + Math.round((done / totalCommits) * 60), 75), 'commits', done);
+      const pct = totalCommits > 0 ? Math.min(15 + Math.round((done / totalCommits) * 60), 75) : 75;
+      await progress(pct, 'commits', done);
     }
     if (remainingCommits.length === 0 && checkpoint > 0) await progress(75, 'commits', done);
 
@@ -197,25 +206,23 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
       localBranches[0]?.name ??
       (source.kind === 'github' ? (source.ref ?? 'main') : 'master');
 
-    // Build branch data
-    const branchData = localBranches.map((b) => ({
-      repositoryId,
-      name: b.name,
-      headSha: b.sha,
-      isDefault: b.name === defaultBranchName,
-    }));
-
     const reach = branchCommits(localBranches, bySha);
-    const branchCommitLinks: { branchName: string; sha: string }[] = [];
-    for (const [name, shas] of reach) {
-      for (const sha of shas) {
-        branchCommitLinks.push({ branchName: name, sha });
-      }
-    }
 
-    // Build chapter data
+    // Build chapter data + narrations BEFORE opening the DB transaction so
+    // external AI gateway calls/retries never hold open a Postgres transaction.
     const releaseShas = new Set(tags.map((t) => t.sha));
     const planned = chapterize(allCommits, { releaseShas });
+    const chapterNarrations = await Promise.all(
+      planned.map(async (cd) => {
+        const narration = await generateChapterNarration(
+          repositoryId,
+          repo.name,
+          cd,
+          allCommits,
+        );
+        return { cd, narration };
+      }),
+    );
 
     // Build tag data
     const tagData = tags.map((t) => ({
@@ -234,33 +241,30 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
       await tx.branch.deleteMany({ where: { repositoryId } });
       await tx.tag.deleteMany({ where: { repositoryId } });
 
-      // 2. Insert branches
-      for (const bd of branchData) {
-        await tx.branch.create({ data: bd });
+      // 2. Insert branches and connect reachable commits in one call per branch
+      for (const bd of localBranches) {
+        const shas = [...(reach.get(bd.name) ?? [])];
+        await tx.branch.create({
+          data: {
+            repositoryId,
+            name: bd.name,
+            headSha: bd.sha,
+            isDefault: bd.name === defaultBranchName,
+            ...(shas.length > 0
+              ? {
+                  commits: {
+                    connect: shas.map((sha) => ({ repositoryId_sha: { repositoryId, sha } })),
+                  },
+                }
+              : {}),
+          },
+        });
       }
 
-      // 3. Link commits to branches
-      for (const link of branchCommitLinks) {
-        const branch = await tx.branch.findFirstOrThrow({
-          where: { repositoryId, name: link.branchName },
-          select: { id: true },
-        });
-        await tx.branch.update({
-          where: { id: branch.id },
-          data: { commits: { connect: { id: link.sha } } },
-        });
-      }
-
-      // 4. Create chapters with narrations, linking their commits directly
+      // 3. Create chapters with narrations, linking their commits directly
       // (chapter ids are only known after create, so link in the same pass —
       // never write a sha into the chapterId FK column)
-      for (const cd of planned) {
-        const { text: content, generatedBy } = await generateChapterNarration(
-          repositoryId,
-          repo.name,
-          cd,
-          allCommits,
-        );
+      for (const { cd, narration } of chapterNarrations) {
         const created = await tx.changeChapter.create({
           data: {
             repositoryId,
@@ -271,7 +275,7 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
             startSha: cd.startSha,
             endSha: cd.endSha,
             narration: {
-              create: { content, generatedBy },
+              create: { content: narration.text, generatedBy: narration.generatedBy },
             },
           },
           select: { id: true },
@@ -284,9 +288,9 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
         }
       }
 
-      // 6. Insert tags
-      for (const td of tagData) {
-        await tx.tag.create({ data: td });
+      // 4. Insert tags
+      if (tagData.length > 0) {
+        await tx.tag.createMany({ data: tagData, skipDuplicates: true });
       }
     });
 
@@ -330,6 +334,7 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    console.error(`[pipeline] indexing failed for repo ${repositoryId} (job ${jobId}, attempt ${attempt}):`, message);
     await prisma.indexingJob
       .update({
         where: { id: jobId },
@@ -341,6 +346,7 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
       .catch(() => {});
     throw err;
   } finally {
+    setGitAuthToken(null);
     if (tempDir) {
       try {
         rmSync(tempDir, { recursive: true, force: true });
