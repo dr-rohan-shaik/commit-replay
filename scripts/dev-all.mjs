@@ -207,10 +207,15 @@ async function main() {
     [join(WORKER_DIR, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'watch', 'src/index.ts'],
     { cwd: WORKER_DIR },
   );
+  // On Windows, running next/bin/next directly can fail due to ESM/CJS interop.
+  // Use npx.cmd (Windows command wrapper) for cross-platform compatibility.
+  const npmBinDir = dirname(process.execPath);
+  const npxCmd = join(npmBinDir, 'npx.cmd');
+  // Use cmd.exe /c wrapper to invoke npx.cmd properly on Windows.
   const web = prefixed(
     'web',
-    process.execPath,
-    [join(WEB_DIR, 'node_modules', 'next', 'dist', 'bin', 'next'), 'dev', '--port', String(WEB_PORT)],
+    'cmd.exe',
+    ['/c', npxCmd, 'next', 'dev', '--port', String(WEB_PORT)],
     { cwd: WEB_DIR, stdio: ['ignore', 'inherit', 'inherit'] },
   );
   longRunning.push(worker, web);
