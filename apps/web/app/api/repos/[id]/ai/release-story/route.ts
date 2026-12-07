@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
 import { generateReleaseStory } from '@commit-replay/ai';
-import { resolveRepo, isResponse } from '@/lib/ai';
+import { resolveRepo, isResponse, checkAIEntitlements, recordAIUsage } from '@/lib/ai';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +19,11 @@ export async function POST(
   const { id: repoId } = await context.params;
   const resolved = await resolveRepo(req, repoId);
   if (isResponse(resolved)) return resolved;
-  const { repoId: rid, repoName } = resolved;
+  const { repoId: rid, repoName, user } = resolved;
+
+  // Check AI entitlements
+  const entitlement = await checkAIEntitlements(user.id);
+  if (entitlement) return entitlement;
 
   const body = (await req.json().catch(() => ({}))) as {
     releaseId?: string;
@@ -79,6 +83,8 @@ export async function POST(
     prerelease: release.prerelease,
     commits,
   });
+
+  await recordAIUsage(user.id);
 
   return NextResponse.json({
     releaseId: release.id,

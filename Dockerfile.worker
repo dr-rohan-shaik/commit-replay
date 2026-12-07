@@ -1,0 +1,66 @@
+# Worker Dockerfile for Railway/Render deployment
+# Build stage
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Install pnpm
+RUN npm install -g pnpm
+
+# Copy lockfile and package.json
+COPY pnpm-lock.yaml package.json ./
+COPY packages/database/package.json packages/database/tsconfig.json packages/database/prisma ./packages/database/
+COPY packages/config/package.json packages/config/tsconfig.json ./packages/config/
+COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
+COPY packages/git/package.json packages/git/tsconfig.json ./packages/git/
+COPY packages/analysis/package.json packages/analysis/tsconfig.json ./packages/analysis/
+COPY packages/ai/package.json packages/ai/tsconfig.json ./packages/ai/
+COPY apps/worker/package.json apps/worker/tsconfig.json ./apps/worker/
+COPY apps/web/package.json apps/web/tsconfig.json ./apps/web/
+
+# Install dependencies (skip optional packages)
+RUN pnpm install --frozen-lockfile
+
+# Copy source files
+COPY packages/database/src ./packages/database/src
+COPY packages/database/prisma ./packages/database/prisma
+COPY packages/config/src ./packages/config/src
+COPY packages/shared/src ./packages/shared/src
+COPY packages/git/src ./packages/git/src
+COPY packages/analysis/src ./packages/analysis/src
+COPY packages/ai/src ./packages/ai/src
+COPY apps/worker/src ./apps/worker/src
+
+# Generate Prisma client
+RUN cd packages/database && pnpm build && npx prisma generate
+
+# Build worker
+WORKDIR /app/apps/worker
+RUN pnpm build
+
+# Production stage
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Install pnpm and runtime dependencies
+RUN npm install -g pnpm && \
+    apk add --no-cache libc6-compat
+
+# Copy built worker
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/packages/database ./packages/database
+COPY --from=builder /app/packages/config ./packages/config
+COPY --from=builder /app/packages/shared ./packages/shared
+COPY --from=builder /app/packages/git ./packages/git
+COPY --from=builder /app/packages/analysis ./packages/analysis
+COPY --from=builder /app/packages/ai ./packages/ai
+COPY --from=builder /app/apps/worker ./apps/worker
+
+WORKDIR /app/apps/worker
+
+# Environment variables (injected at deploy time)
+ENV NODE_ENV=production
+
+# Start the worker
+CMD ["node", "src/index.ts"]

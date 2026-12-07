@@ -532,8 +532,7 @@ model Subscription {
 enum Plan {
   FREE
   PRO
-  TEAM
-  ENTERPRISE
+  MAX
 }
 
 enum SubscriptionStatus {

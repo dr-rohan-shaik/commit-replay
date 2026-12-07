@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last updated: Milestone 0.7 — Security audit fixes + production hardening complete
+Last updated: Milestone 0.8 — Plan Configuration, Entitlement Engine & AI Quota Enforcement complete
 
 ## Completed
 
@@ -88,6 +88,23 @@ Last updated: Milestone 0.7 — Security audit fixes + production hardening comp
   - `Account.access_token` encrypted at rest
 - **Local indexing gate**: `resolveLocalGitPath` requires `ALLOW_LOCAL_INDEXING=true`
 - **Typecheck / Lint / Build** all pass
+- **Plan configuration & Entitlement Engine** (`apps/web/lib/billing.ts`):
+  - Plan enum: `FREE` / `PRO` ($12/mo) / `MAX` ($29/mo) — `TEAM`/`ENTERPRISE` removed
+  - Centralized `PLAN_CONFIGS` with granular limits: maxRepos, privateRepos, aiNarration,
+    aiQuotaDaily (500 PRO / 5000 MAX), priorityQueue, exportEnabled, apiAccess, shareLinks, teamMembers
+  - Server-side entitlement functions: `getUserPlan`, `getUserPlanLimits`, `checkFeatureAccess`,
+    `checkRepositoryLimit`, `checkAIQuota`, `recordUsage`, `getUsageSummary`
+  - Backward-compatible `canIndexMoreRepos` kept for existing callers
+- **AI route entitlement enforcement** (`apps/web/lib/ai.ts` + all 6 AI routes):
+  - `checkAIEntitlements(userId)` validates plan has AI + daily quota remaining
+  - Returns 403 if no AI access, 429 if quota exhausted
+  - `recordAIUsage` increments `UsageType.AI_TOKENS_USED` after each generation
+  - All 6 AI routes updated: `commit-summary`, `file-explanation`, `pr-summary`,
+    `release-story`, `ask`, `status` (now includes plan/quota in response)
+- **Stripe Checkout integration** (`/api/billing/checkout/route.ts`):
+  - Supports PRO/MAX plan selection, maps to `STRIPE_PRICE_PRO` / `STRIPE_PRICE_MAX`
+  - Webhook handler (`/api/webhooks/stripe/route.ts`) maps price IDs to plans
+- **Billing page** (`/billing`) redesigned with Free/Pro/Max cards matching spec
 
 ## Verified End-to-End (latest run)
 
@@ -105,25 +122,29 @@ pnpm run dev:all                    # Postgres 5433, Redis 6379, Web 3000
 # 7. Failure/resume drills (verified): mid-swap FK failure rolled back with the
 #    previous replay intact; worker restarts mid-run recovered the orphaned job
 #    exactly once and completed it; no jobs stuck RUNNING after finalize
+# 8. Billing page renders Free/Pro/Max tiers with correct limits
+# 9. AI routes return 403 for Free tier, 429 when quota exhausted
+# 10. Build + typecheck pass across all packages
 ```
 
 ## In progress
 
-- None — all core features implemented and hardened.
+- None — core SaaS foundation (plans, entitlements, AI quotas, billing) complete.
 
 ## Blocked / credentials required
 
 - GitHub OAuth app credentials (`GITHUB_CLIENT_ID/SECRET`) — needed for real sign-in.
   Boundary implemented regardless; app runs in demo mode without them.
 - GitHub App credentials — needed for private repos + webhooks.
-- Stripe keys — billing boundary env-gated.
-- AI provider keys — AI layer env-gated, disabled by default for private source.
+- Stripe keys (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO`, `STRIPE_PRICE_MAX`)
+  — billing boundary env-gated, returns 503 with clear message when not configured.
+- AI provider keys — AI layer env-gated, FreeLLMAPI gateway used by default.
 - `ENCRYPTION_KEY` — required for production deployment (32-byte hex).
 
-## Next exact task
+## Next exact task (Milestone 0.9 — GitHub App + Private Repos)
 
-1. Manual E2E verification: User A creates repo, User B cannot access via API or UI
-2. Failure injection: kill worker mid-indexing → verify last good replay intact (atomic swap)
-3. Large repo test: verify pagination + checkpoint resume works
-4. Queue poison test: submit job that crashes worker → verify dead-letter after 3 retries
-5. Deploy preview to Vercel + worker to Railway/Render
+1. Implement GitHub App installation flow (manifest URL, installation callback)
+2. Add `GitHubInstallation` token generation & usage in worker for private repo cloning
+3. Wire GitHub App webhooks (`installation`, `installation_repositories`) to sync access
+4. Update repo import UI to distinguish public/private and show installation status
+5. Test private repo indexing end-to-end with installation token

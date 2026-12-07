@@ -1,0 +1,23 @@
+{
+  "build": {
+    "dockerfilePath": "Dockerfile.worker",
+    "publishAllCpus": true,
+    "healthcheckPath": "/health"
+  },
+  "deploy": {
+    "revisions": {
+      "numRevisions": 1
+    },
+    "restartPolicy": {
+      "type": "ALWAYS"
+    }
+  },
+  "environments": {
+    "production": {
+      "build": {
+        "dockerfilePath": "Dockerfile.worker",
+        "publishAllCpus": true
+      }
+    }
+  }
+}

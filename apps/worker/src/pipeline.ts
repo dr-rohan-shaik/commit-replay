@@ -22,6 +22,7 @@ import { generateChapterNarration } from '@commit-replay/ai';
 import type { IndexJobPayload, IndexSource } from '@commit-replay/shared';
 import { branchCommits, indexBySha } from './reachability.ts';
 import type { QueueHandle } from './queue.ts';
+import { getInstallationToken } from '../lib/github-app.ts';
 
 export interface PipelineResult {
   commits: number;
@@ -45,18 +46,24 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
   let tempDir: string | null = null;
   let lastProgress = 0;
 
-  const progress = (p: number, stage: Stage, checkpoint?: number) =>
+  /**
+   * Update job progress in DB (awaited for reliability) and publish to pub/sub (fire-and-forget for UI).
+   * DB progress must be reliable; pub/sub is best-effort real-time updates.
+   */
+  const progress = async (p: number, stage: Stage, checkpoint?: number): Promise<void> => {
+    if (p <= lastProgress) return;
+    lastProgress = p;
+    // Guarded write: never resurrect a job the pipeline already marked
+    // COMPLETED or FAILED (out-of-order fire-and-forget writes).
+    await prisma.indexingJob.updateMany({
+      where: { id: jobId, status: { notIn: ['COMPLETED', 'FAILED'] } },
+      data: { progress: p, checkpoint: checkpoint ?? undefined, status: 'RUNNING', error: null },
+    });
+    // Pub/sub is best-effort for real-time UI; don't block pipeline on it
     fireAndForget(async () => {
-      if (p <= lastProgress) return;
-      lastProgress = p;
-      // Guarded write: never resurrect a job the pipeline already marked
-      // COMPLETED or FAILED (out-of-order fire-and-forget writes).
-      await prisma.indexingJob.updateMany({
-        where: { id: jobId, status: { notIn: ['COMPLETED', 'FAILED'] } },
-        data: { progress: p, checkpoint: checkpoint ?? undefined, status: 'RUNNING', error: null },
-      });
       await queue.publish({ type: 'index.progress', jobId, repositoryId, progress: p, stage, checkpoint });
     });
+  };
 
   try {
     // ---- prepare ----------------------------------------------------------
@@ -348,7 +355,25 @@ export async function runIndexJob(payload: IndexJobPayload, queue: QueueHandle):
 async function resolveSource(source: IndexSource): Promise<string> {
   if (source.kind === 'github') {
     const tmp = Git.createTempClone();
-    // Auth is handled via setGitAuthToken() + http.extraheader in Git.exec
+
+    // For private repos, use GitHub App installation token if available
+    let authToken: string | null = null;
+    if (source.installationId) {
+      try {
+        authToken = await getInstallationToken(Number(source.installationId));
+      } catch (err) {
+        console.warn(`[pipeline] Failed to get installation token for ${source.installationId}:`, err);
+        // Fall through to global GITHUB_TOKEN if available
+      }
+    }
+    // Fallback: global token (for public repos or legacy)
+    if (!authToken && process.env.GITHUB_TOKEN) {
+      authToken = process.env.GITHUB_TOKEN;
+    }
+    if (authToken) {
+      setGitAuthToken(authToken);
+    }
+
     await Git.clone(source.cloneUrl, tmp);
     const ref = source.ref ?? 'HEAD';
     await Git.exec(['checkout', '-q', '-f', ref], { cwd: tmp });

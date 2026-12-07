@@ -12,13 +12,12 @@ import { z } from 'zod';
 export const dynamic = 'force-dynamic';
 
 const BodySchema = z.object({
-  plan: z.enum(['PRO', 'TEAM', 'ENTERPRISE']),
+  plan: z.enum(['PRO', 'MAX']),
 });
 
 const PRICE_IDS: Record<string, string | undefined> = {
   PRO: process.env.STRIPE_PRICE_PRO,
-  TEAM: process.env.STRIPE_PRICE_TEAM,
-  ENTERPRISE: process.env.STRIPE_PRICE_ENTERPRISE,
+  MAX: process.env.STRIPE_PRICE_MAX,
 };
 
 export async function POST(request: Request) {

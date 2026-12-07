@@ -1,0 +1,45 @@
+# Render configuration for Background Worker
+# Deploy with: render deploy
+services:
+  - type: web # Render calls all services "web" but this is actually a worker
+    name: commit-replay-worker
+    env: docker
+    plan: starter
+    dockerfilePath: Dockerfile.worker
+    autoDeploy: true
+    buildCommand: ""
+    startCommand: "node src/index.ts"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: commit-replay-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: commit-replay-redis
+          property: connectionString
+      - key: FREELLMAPI_URL
+        value: "http://127.0.0.1:31415/v1/chat/completions"
+      - key: FREELLMAPI_MODEL
+        value: "kilo-auto"
+      - key: GITHUB_APP_ID
+        fromSecret: GITHUB_APP_ID
+      - key: GITHUB_APP_PRIVATE_KEY_PATH
+        fromSecret: GITHUB_APP_PRIVATE_KEY_PATH
+      - key: GITHUB_WEBHOOK_SECRET
+        fromSecret: GITHUB_WEBHOOK_SECRET
+      - key: AI_RATE_LIMIT
+        value: "30"
+      - key: AI_TIMEOUT_MS
+        value: "60000"
+
+databases:
+  - name: commit-replay-db
+    protocol: postgres
+    plan: starter
+
+# Redis is not available as a managed service in Render's free tier
+# For production, consider using Upstash Redis or Railway Redis
+# The worker will need REDIS_URL from one of these sources:

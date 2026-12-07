@@ -12,7 +12,7 @@ import { prisma } from '@commit-replay/database';
 import { QueueKeys, type IndexJobPayload } from '@commit-replay/shared';
 import { audit, parseGithubRef, resolveLocalGitPath, syntheticGithubId } from '@/lib/workspace';
 import { redis } from '@/lib/redis';
-import { canIndexMoreRepos, recordUsage } from '@/lib/billing';
+import { checkRepositoryLimit, recordUsage } from '@/lib/billing';
 import { UsageType } from '@commit-replay/database';
 import { getCurrentUser, requireRepoAccessByName } from '@/lib/session';
 
@@ -81,9 +81,12 @@ export async function POST(request: Request) {
   }
 
   // Billing check: ensure user has quota
-  const canIndex = await canIndexMoreRepos(user.id);
-  if (!canIndex) {
-    return NextResponse.json({ error: 'Upgrade plan to index more repositories' }, { status: 403 });
+  const repoLimit = await checkRepositoryLimit(user.id);
+  if (!repoLimit.allowed) {
+    return NextResponse.json(
+      { error: `Repository limit reached (${repoLimit.current}/${repoLimit.limit}). Upgrade your plan to index more.` },
+      { status: 403 }
+    );
   }
 
   // Check if repo already exists and user has access
@@ -110,6 +113,18 @@ export async function POST(request: Request) {
     }
   }
 
+  // Check if we have a GitHub App installation for this org that can access private repos
+  let installationId: number | undefined;
+  if (cloneUrl) {
+    const installation = await prisma.gitHubInstallation.findFirst({
+      where: { organizationId: user.organizationId },
+      select: { id: true },
+    });
+    if (installation) {
+      installationId = Number(installation.id);
+    }
+  }
+
   const repository = await prisma.repository.upsert({
     where: { owner_name: { owner, name } },
     create: {
@@ -117,10 +132,14 @@ export async function POST(request: Request) {
       name,
       owner,
       organizationId: user.organizationId,
+      installationId: installationId ? BigInt(installationId) : null,
       // Remember local sources so "retry"/"re-index" works after page reloads.
       ...(local ? { clonePath: local } : {}),
     },
-    update: local ? { clonePath: local } : {},
+    update: {
+      ...(local ? { clonePath: local } : {}),
+      ...(installationId ? { installationId: BigInt(installationId) } : {}),
+    },
     select: { id: true },
   });
 
@@ -135,7 +154,9 @@ export async function POST(request: Request) {
   const payload: IndexJobPayload = {
     jobId: job.id,
     repositoryId: repository.id,
-    source: cloneUrl ? { kind: 'github', cloneUrl, ref } : { kind: 'local', path: local! },
+    source: cloneUrl
+      ? { kind: 'github', cloneUrl, ref, installationId }
+      : { kind: 'local', path: local! },
     attempt: 1,
     idempotencyKey,
   };

@@ -25,22 +25,16 @@
                                                 └─────────────────────┘
 ```
 
-## Packages
-
+## Packages (7 packages)
 | Package | Responsibility |
 | --- | --- |
 | `@commit-replay/shared` | Zod schemas, domain types, logger, result helpers |
 | `@commit-replay/config` | Shared tsconfig/eslint, typed env loader (Zod-validated) |
 | `@commit-replay/database` | Prisma schema, client singleton, migrations, seed |
 | `@commit-replay/git` | Git CLI engine: spawn wrapper, clone/fetch, log/numstat/diff parsing, trees, blame. **Blobless clone with `http.extraheader` auth (no tokens in URLs).** |
-| `@commit-replay/github` | Octokit REST/App clients, installation token cache, webhook signature verification |
 | `@commit-replay/analysis` | Change classification + evidence-based impact signals |
-| `@commit-replay/replay` | Deterministic chapter generation, timeline assembly, publication visibility rules |
-| `@commit-replay/storage` | Storage adapter: local FS (dev) / S3-compatible (prod) |
-| `@commit-replay/billing` | Stripe boundary: checkout, portal, webhooks, plan enforcement (env-gated) |
-| `@commit-replay/ai` | Provider-agnostic AI adapter, consent gates, redaction, Zod-validated outputs (env-gated) |
-| `@commit-replay/ui` | Design system: tokens + components consumed by web |
-| `@commit-replay/notifications` | Notification dispatch boundary (in-app now; email/webhook documented) |
+| `@commit-replay/web` | Next.js 15 App Router (UI + REST route handlers) |
+| `@commit-replay/worker` | Background worker with Redis list queue, GitHub App token integration |
 
 ## Key design decisions
 
@@ -60,20 +54,25 @@
 ## Security hardening (audit fixes)
 
 ### Authorization
-- Shared helper `apps/web/lib/session.ts`:
-  - `getCurrentUser(headers)` — validates the `cr_session` cookie against the DB and
-    returns **null for anonymous or expired sessions** (no demo fallback, no impersonation)
-  - `requireRepoAccess(repoId, user)` / `requireRepoAccessByName(owner, name, user)` —
-    user's organization membership must match the repository's organization
-- Applied on every repo-scoped surface:
-  - `POST /api/repos` — 401 anonymous, 403 without org membership, org-scoped upsert
-  - `/api/repos/[id]/share` — org-membership check
-  - `/api/repos/[id]/narration` (PATCH) — org-membership check
-  - `/api/repos/[id]/narration/regenerate` — org-membership + SSRF validation
-  - `/api/repos/[id]/compare` — org-membership check
-  - `/api/events/[jobId]` — job→repo→org authorization
-  - Repo page server component — anonymous visitors redirect to `/`; forbidden → 404
-  - Landing page "Recent Replays" — scoped to the signed-in user's organization
+- `apps/web/lib/session.ts`:
+  - `getCurrentUser(headers)` — validates `cr_session` cookie against DB, returns null for anonymous/expired
+  - `requireRepoAccess(repoId, user)` / `requireRepoAccessByName(owner, name, user)` — verifies user has access to repo
+- Applied on every repo-scoped route:
+  - `POST /api/repos` — 401 for anonymous, org-scoped upsert
+  - `/api/repos/[id]/share` — access check
+  - `/api/repos/[id]/narration` (PATCH) — access check
+  - `/api/repos/[id]/narration/regenerate` — access check + SSRF validation
+  - `/api/repos/[id]/compare` — access check
+  - `/api/events/[jobId]` — job→repo authorization
+  - Repo page server component — anonymous redirects to `/`; unauthorized → 404
+
+### AI Integration
+- `packages/ai/src/engine.ts` — FreeLLMAPI gateway client with `kilo-auto` model, caching, rate limiting, consent gate
+- `packages/ai/src/features.ts` — 6 AI features: commit-summary, file-explanation, pr-summary, release-story, ask, consent
+- Cache key: `(repositoryId, analysisType, promptHash)` with `PROMPT_VERSION='v1'`
+- Rate limit: 30 calls/min per repo, 60s timeout, 3 retries with exponential backoff
+- Q&A context via PostgreSQL FTS (`to_tsvector`/`plainto_tsquery`/`ts_rank`)
+- Server-side entitlement checks via `checkAIEntitlements` in all AI routes
 
 ### Demo mode
 - `/api/auth/github` without `GITHUB_CLIENT_ID/SECRET` signs in as the demo user via a

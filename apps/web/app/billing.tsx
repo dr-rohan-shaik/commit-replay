@@ -9,7 +9,7 @@ const PLANS = [
     price: '$0',
     priceDesc: '/mo',
     featured: false,
-    limits: { maxRepos: 3, aiNarration: false, privateRepos: false },
+    limits: { maxRepos: 3, privateRepos: false, aiNarration: false, aiQuotaDaily: 0, priorityQueue: false, exportEnabled: false, apiAccess: false, shareLinks: false, teamMembers: 0 },
     features: [
       '3 public repositories',
       'Deterministic chapterization',
@@ -23,25 +23,31 @@ const PLANS = [
     price: '$12',
     priceDesc: '/mo',
     featured: true,
-    limits: { maxRepos: 25, aiNarration: true, privateRepos: true },
+    limits: { maxRepos: 25, privateRepos: true, aiNarration: true, aiQuotaDaily: 500, priorityQueue: false, exportEnabled: true, apiAccess: true, shareLinks: true, teamMembers: 0 },
     features: [
-      '25 repositories',
-      'AI-powered chapter narration',
-      'Private repositories',
+      '25 repositories (private + public)',
+      'AI chapter narration (500/day)',
+      'Export replays (PDF, MD, JSON)',
+      'Shareable replay links',
+      'API access',
       'Email support',
     ],
   },
   {
-    id: 'TEAM',
-    name: 'Team',
-    price: '$40',
+    id: 'MAX',
+    name: 'Max',
+    price: '$29',
     priceDesc: '/mo',
     featured: false,
-    limits: { maxRepos: 100, aiNarration: true, privateRepos: true },
+    limits: { maxRepos: 200, privateRepos: true, aiNarration: true, aiQuotaDaily: 5000, priorityQueue: true, exportEnabled: true, apiAccess: true, shareLinks: true, teamMembers: 10 },
     features: [
-      '100 repositories',
-      'AI-powered chapter narration',
-      'Private repositories',
+      '200 repositories (private + public)',
+      'AI chapter narration (5,000/day)',
+      'Priority indexing queue',
+      'Export replays (PDF, MD, JSON)',
+      'Shareable replay links',
+      'API access',
+      'Team members (up to 10)',
       'Priority support',
     ],
   },
@@ -53,6 +59,7 @@ export function PricingPage({ currentPlan }: { currentPlan?: string }) {
 
   async function handleUpgrade(plan: (typeof PLANS)[number]['id']) {
     if (loadingPlan === plan) return;
+    if (plan === 'FREE') return; // no checkout for free
     setLoadingPlan(plan);
     try {
       const res = await fetch('/api/billing/checkout', {
@@ -124,14 +131,14 @@ export function PricingPage({ currentPlan }: { currentPlan?: string }) {
               <div className="mt-auto pt-6">
                 <button
                   onClick={() => handleUpgrade(plan.id)}
-                  disabled={loadingPlan === plan.id || isSelected}
+                  disabled={loadingPlan === plan.id || isSelected || plan.id === 'FREE'}
                   className={`w-full rounded-lg px-4 py-2.5 text-sm font-semibold transition ${
-                    isSelected
+                    isSelected || plan.id === 'FREE'
                       ? 'bg-zinc-800 text-zinc-400 cursor-not-allowed'
                       : 'bg-sky-500 text-white hover:bg-sky-400 disabled:opacity-60'
                   }`}
                 >
-                  {isSelected ? 'Current Plan' : loadingPlan === plan.id ? 'Starting…' : `Get Started →`}
+                  {isSelected ? 'Current Plan' : plan.id === 'FREE' ? 'Current Plan' : loadingPlan === plan.id ? 'Starting…' : `Get Started →`}
                 </button>
               </div>
             </div>

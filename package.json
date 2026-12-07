@@ -22,7 +22,10 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
+    "@vitest/coverage-v8": "^5.1.2",
     "embedded-postgres": "19.0.0-beta.20",
-    "turbo": "^2.3.0"
+    "tsx": "^4.23.15",
+    "turbo": "^2.3.0",
+    "vitest": "^5.1.2"
   }
 }

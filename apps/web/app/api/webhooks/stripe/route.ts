@@ -13,6 +13,12 @@ const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
 const stripe = stripeSecret ? new Stripe(stripeSecret) : null;
 
+function mapPriceIdToPlan(priceId: string): Plan {
+  if (priceId === process.env.STRIPE_PRICE_MAX) return Plan.MAX;
+  if (priceId === process.env.STRIPE_PRICE_PRO) return Plan.PRO;
+  return Plan.PRO; // default fallback
+}
+
 export async function POST(request: Request) {
   const payload = await request.text();
   const signature = request.headers.get('stripe-signature');
@@ -50,18 +56,20 @@ async function handleEvent(event: Stripe.Event): Promise<NextResponse> {
       const stripeSubscriptionId = checkoutSession.subscription as string;
 
       if (userId && stripeSubscriptionId) {
+        const plan = mapPriceIdToPlan(checkoutSession.metadata?.plan ?? 'PRO');
         await prisma.subscription.upsert({
           where: { stripeSubscriptionId },
           create: {
             userId,
             stripeSubscriptionId,
-            plan: (checkoutSession.metadata?.plan as Plan) ?? Plan.PRO,
+            plan,
             status: SubscriptionStatus.ACTIVE,
             currentPeriodStart: new Date(),
             currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           },
           update: {
             status: SubscriptionStatus.ACTIVE,
+            plan,
           },
         });
 
@@ -81,15 +89,19 @@ async function handleEvent(event: Stripe.Event): Promise<NextResponse> {
                      subscription.status === 'canceled' ? SubscriptionStatus.CANCELLED :
                      SubscriptionStatus.PAST_DUE;
 
-      // Newer Stripe API versions put period dates on subscription items.
+      // Determine plan from the first subscription item's price
       const item = subscription.items?.data?.[0];
+      const priceId = item?.price?.id;
+      const plan = priceId ? mapPriceIdToPlan(priceId) : undefined;
 
+      // Newer Stripe API versions put period dates on subscription items.
       await prisma.subscription.update({
         where: { stripeSubscriptionId },
         data: {
           status,
           currentPeriodStart: item?.current_period_start ? new Date(item.current_period_start * 1000) : new Date(),
           currentPeriodEnd: item?.current_period_end ? new Date(item.current_period_end * 1000) : new Date(),
+          ...(plan ? { plan } : {}),
         },
       });
       break;

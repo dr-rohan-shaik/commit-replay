@@ -11,17 +11,17 @@
     "test": "node --test test/"
   },
   "dependencies": {
-    "@commit-replay/shared": "workspace:*",
-    "@commit-replay/config": "workspace:*",
-    "@commit-replay/git": "workspace:*",
-    "@commit-replay/database": "workspace:*",
-    "@commit-replay/analysis": "workspace:*",
     "@commit-replay/ai": "workspace:*",
+    "@commit-replay/analysis": "workspace:*",
+    "@commit-replay/config": "workspace:*",
+    "@commit-replay/database": "workspace:*",
+    "@commit-replay/git": "workspace:*",
+    "@commit-replay/shared": "workspace:*",
     "ioredis": "^5.4.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.15",
     "typescript": "^5.7.3"
   }
 }

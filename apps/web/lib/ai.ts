@@ -1,12 +1,14 @@
 // Shared plumbing for the AI feature routes.
 //
-// Every AI route: authenticate → authorize → resolve repository → run the
-// feature → report `generatedBy` so the UI can show provenance. AI failures
-// never surface as 5xx: the engine degrades to deterministic output.
+// Every AI route: authenticate → authorize → resolve repository → check entitlements
+// → run the feature → record usage → report `generatedBy` so the UI can show provenance.
+// AI failures never surface as 5xx: the engine degrades to deterministic output.
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@commit-replay/database';
 import { getCurrentUser, requireRepoAccess, type AuthenticatedUser } from '@/lib/session';
+import { checkFeatureAccess, checkAIQuota, recordUsage } from '@/lib/billing';
+import { UsageType } from '@commit-replay/database';
 
 export interface RepoContext {
   repoId: string;
@@ -41,6 +43,30 @@ export async function resolveRepo(
   }
 
   return { repoId, repoName: `${repo.owner}/${repo.name}`, user };
+}
+
+/** Check AI entitlements for a user. Returns a 403 response if not allowed, or null if OK. */
+export async function checkAIEntitlements(userId: string): Promise<NextResponse | null> {
+  const hasAI = await checkFeatureAccess(userId, 'aiNarration');
+  if (!hasAI) {
+    return NextResponse.json(
+      { error: 'AI features require a Pro or Max plan. Upgrade to unlock AI narration.' },
+      { status: 403 }
+    );
+  }
+  const quota = await checkAIQuota(userId);
+  if (!quota.allowed) {
+    return NextResponse.json(
+      { error: `Daily AI quota exceeded (${quota.used}/${quota.limit}). Resets at midnight UTC.` },
+      { status: 429 }
+    );
+  }
+  return null;
+}
+
+/** Record AI usage after successful generation. */
+export async function recordAIUsage(userId: string): Promise<void> {
+  await recordUsage(userId, UsageType.AI_TOKENS_USED, 1);
 }
 
 export function isResponse(value: unknown): value is NextResponse {

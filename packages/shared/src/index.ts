@@ -29,7 +29,7 @@ export type Result<T, E = Error> =
 
 /** Where the worker should obtain the git history from. */
 export type IndexSource =
-  | { kind: 'github'; /** https clone URL */ cloneUrl: string; /** branch to build the replay from */ ref?: string }
+  | { kind: 'github'; /** https clone URL */ cloneUrl: string; /** branch to build the replay from */ ref?: string; /** GitHub App installation ID for private repo access */ installationId?: number }
   /** Local path — used for fixtures and development. */
   | { kind: 'local'; path: string };
 

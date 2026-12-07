@@ -5,7 +5,7 @@
 Commit Replay is a SaaS platform that transforms Git repository history into an engaging, story-driven experience. Instead of scrolling through boring commit logs, you can **re-live your repository's history** with:
 
 - **Interactive chapter-based storytelling** that groups commits into logical narratives
-- **AI-powered narration** (using OpenAI, NVIDIA NIM, Hermes, or any OpenAI-compatible endpoint)
+- **AI-powered narration** via FreeLLMAPI gateway (`kilo-auto` model - free, no keys required)
 - **Beautiful timeline visualization** showing your project's evolution
 - **Detailed commit diffs** with side-by-side and unified views
 - **Real-time indexing** with AI-enhanced analysis
@@ -22,11 +22,14 @@ Perfect for onboarding new developers, showcasing project milestones, or simply 
 - AI-generated narratives explain the "why" behind code changes
 
 ### 🤖 AI-Powered Narration Engine
-- **Multi-provider support**: Works with OpenAI, NVIDIA NIM, Hermes, OpenRouter, or any OpenAI-compatible endpoint
-- **Graceful fallback**: If API fails, uses deterministic template-based narration
-- **Customizable models**: Choose from `gpt-4o-mini`, `gpt-4o`, `meta/llama-3.1-70b`, or any compatible model
-- **Flexible endpoints**: Set `AI_API_ENDPOINT` for local LLMs, NVIDIA NIM, or any custom endpoint
-- **SSRF protection**: Custom endpoints validated against allowlist, HTTPS-only, private IP block
+- **FreeLLMAPI Gateway**: Uses `kilo-auto` model via gateway client (`packages/ai/src/engine.ts`)
+- **Server-side key resolution**: `FREELLMAPI_API_KEY` from env → `~/.local/share/opencode/auth.json`
+- **6 AI features**: commit-summary, file-explanation, pr-summary, release-story, ask, consent
+- **Caching**: By `(repositoryId, analysisType, promptHash)` with `PROMPT_VERSION='v1'`
+- **Consent gate**: Per-repository opt-out via `AIConsent.consent: false`
+- **Rate limiting**: 30 calls/min per repo, 60s timeout, 3 retries with exponential backoff
+- **FTS retrieval**: PostgreSQL `to_tsvector`/`plainto_tsquery`/`ts_rank` for Q&A context
+- **Deterministic fallback**: Git analysis independent of AI; graceful degradation
 
 ### 🖥️ Beautiful UI Components
 - **TimelineView**: Chapter-based timeline with interactive navigation
@@ -39,17 +42,17 @@ Perfect for onboarding new developers, showcasing project milestones, or simply 
 - **Usage tracking** for quota enforcement
 - **Detailed commit statistics** (additions, deletions, files changed)
 
-### 🔒 Secure & Production-Ready (Hardened)
-- **GitHub OAuth** with proper CSRF protection
-- **Stripe billing** with **webhook signature verification**
+### 🔒 Secure & Production-Ready
+- **GitHub OAuth** with encrypted token storage (AES-256-GCM)
+- **Stripe billing** with webhook signature verification
 - **PostgreSQL + Redis** for persistent storage and real-time events
-- **HTTP-only sessions** with secure cookie handling
-- **Role-based access** for multi-user repositories (organization-scoped)
-- **Ownership checks** on all API routes (`requireRepoAccess` helper)
+- **HTTP-only sessions** with secure cookie handling (30-day persistence)
+- **Server-side entitlement checks** — never trusts frontend-only subscription checks
+- **Repository access authorization**: `requireRepoAccess`/`requireRepoAccessByName` on all repo-scoped routes
 - **AES-256-GCM encryption at rest** for OAuth access tokens
-- **Idempotent job enqueue** with deduplication
+- **Idempotent job enqueue** with deduplication via Redis idempotency keys
 - **Resumable indexing** with checkpoint-based resume
-- **Atomic derived-data swap** (no pre-deletes — zero-downtime re-index)
+- **Atomic derived-data swap** (single transaction, zero-downtime re-index)
 - **Dead-letter queue** for poison messages (max 3 retries)
 
 ---
@@ -113,15 +116,18 @@ Visit **`http://localhost:3000`** in your browser to see the app running locally
 - **Commit details**: Click individual commits to see diffs and author info
 
 ### 4. AI Narration
-- AI-generated narratives appear in each chapter
-- If `OPENAI_API_KEY` is set, uses AI narration
-- If not, uses deterministic template-based narration (always works)
-- **Regenerate with AI**: Click "Re-generate" on any chapter to try a different provider/model
+- AI-generated narratives via FreeLLMAPI gateway (`kilo-auto` model)
+- Requires `FREELLMAPI_API_KEY` configured
+- **Consent required**: Opt-in per repository via AI consent gate
+- **6 AI features**: commit-summary, file-explanation, pr-summary, release-story, ask, consent
+- Rate limited: 30 calls/min per repo, 60s timeout, 3 retries with exponential backoff
 
 ### 5. Billing & Quotas
-- Free tier available (limited repos/chapters)
-- Paid plans with Stripe integration for higher quotas
-- Real-time usage tracking in `/api/repos/route.ts`
+- **FREE**: 3 repos max, 500 AI tokens/day, no private repos
+- **PRO ($12/month)**: 25 repos max, 500 AI tokens/day, private repos enabled  
+- **MAX ($29/month)**: 200 repos max, 5000 AI tokens/day, priority queue, up to 10 team members
+- Stripe Checkout at `/api/billing/checkout` with webhook handling
+- Billing Portal at `/api/billing/portal` for subscription management
 
 ---
 
@@ -134,7 +140,7 @@ Visit **`http://localhost:3000`** in your browser to see the app running locally
 - **TypeScript**: Full type safety across all components
 
 ### Backend (Node.js + Worker)
-- **Worker Architecture**: BullMQ-style Redis queue (custom implementation)
+- **Worker Architecture**: Redis list queue (`LPUSH`/`BRPOPLPUSH` + pub/sub) — custom implementation
 - **Indexing Pipeline**:
   - Git clone → commit extraction → chapter grouping → narration
   - Uses GitCLI for repository analysis
