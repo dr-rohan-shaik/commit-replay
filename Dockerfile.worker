@@ -15,7 +15,7 @@ COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/share
 COPY packages/git/package.json packages/git/tsconfig.json ./packages/git/
 COPY packages/analysis/package.json packages/analysis/tsconfig.json ./packages/analysis/
 COPY packages/ai/package.json packages/ai/tsconfig.json ./packages/ai/
-COPY apps/worker/package.json apps/worker/tsconfig.json ./apps/worker/
+COPY apps/worker/package.json apps/worker/tsconfig.json apps/worker/tsconfig.build.json ./apps/worker/
 COPY apps/web/package.json apps/web/tsconfig.json ./apps/web/
 
 # Install dependencies (skip optional packages)
@@ -43,11 +43,10 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-# Install pnpm and runtime dependencies
-RUN npm install -g pnpm && \
-    apk add --no-cache libc6-compat
+# Install runtime dependencies
+RUN apk add --no-cache libc6-compat g++ git
 
-# Copy built worker
+# Copy built dependencies and source
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/packages/database ./packages/database
 COPY --from=builder /app/packages/config ./packages/config
@@ -55,7 +54,8 @@ COPY --from=builder /app/packages/shared ./packages/shared
 COPY --from=builder /app/packages/git ./packages/git
 COPY --from=builder /app/packages/analysis ./packages/analysis
 COPY --from=builder /app/packages/ai ./packages/ai
-COPY --from=builder /app/apps/worker ./apps/worker
+COPY --from=builder /app/apps/worker/dist ./apps/worker/dist
+COPY --from=builder /app/apps/worker/src ./apps/worker/src
 
 WORKDIR /app/apps/worker
 
@@ -63,4 +63,4 @@ WORKDIR /app/apps/worker
 ENV NODE_ENV=production
 
 # Start the worker
-CMD ["node", "src/index.ts"]
+CMD ["node", "dist/index.js"]

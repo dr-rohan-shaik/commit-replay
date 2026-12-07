@@ -7,8 +7,8 @@
 import Redis from 'ioredis';
 import { loadEnv } from '@commit-replay/config';
 import { QueueKeys } from '@commit-replay/shared';
-import { createQueue, type QueueHandle } from './queue.ts';
-import { runIndexJob } from './pipeline.ts';
+import { createQueue, type QueueHandle } from './queue';
+import { runIndexJob } from './pipeline';
 
 const env = loadEnv();
 

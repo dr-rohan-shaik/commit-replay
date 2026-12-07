@@ -1,0 +1,1 @@
+{"version": 2, "builds": [{"src": "apps/web", "use": "@vercel/next", "config": {"includeFiles": ["src/generated/prisma/client/**"]}}]}

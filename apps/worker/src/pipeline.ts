@@ -20,9 +20,9 @@ import { Git, setGitAuthToken } from '@commit-replay/git';
 import { chapterize } from '@commit-replay/analysis';
 import { generateChapterNarration } from '@commit-replay/ai';
 import type { IndexJobPayload, IndexSource } from '@commit-replay/shared';
-import { branchCommits, indexBySha } from './reachability.ts';
-import type { QueueHandle } from './queue.ts';
-import { getInstallationToken } from '../lib/github-app.ts';
+import { branchCommits, indexBySha } from './reachability';
+import type { QueueHandle } from './queue';
+import { getInstallationToken } from './lib/github-app';
 
 export interface PipelineResult {
   commits: number;
