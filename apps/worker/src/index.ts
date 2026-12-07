@@ -62,9 +62,15 @@ redis.on('error', (err) => {
 const queue = createQueue(redis);
 
 // HTTP server for /metrics endpoint
-const metricsServer = http.createServer((_req, res) => {
+const metricsServer = http.createServer(async (_req, res) => {
   res.setHeader('Content-Type', client.register.contentType);
-  res.end(client.register.metrics());
+  try {
+    const metrics = await client.register.metrics();
+    res.end(metrics);
+  } catch (err) {
+    res.statusCode = 500;
+    res.end('Failed to generate metrics');
+  }
 });
 
 metricsServer.listen(9464, () => {
